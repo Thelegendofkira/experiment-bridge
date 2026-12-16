@@ -1,5 +1,5 @@
 import asyncio, base64, json, os, re
-import time
+import time, webbrowser
 from datetime import date
 from urllib.parse import urlparse, quote
 from dotenv import load_dotenv
@@ -463,9 +463,23 @@ async def run_agent(task, emit, confirm, stop, max_steps=45):
                                      "Try refreshing it (F5), or open the page link below in your normal browser.")
                     except Exception:
                         pass
-                    await emit({"type": "done", "result": msg + stuck + "\n\nPage link: " + page.url +
-                                "\n\nThe browser stays open for you to finish "
-                                "(up to 15 minutes, or until you close its window)."})
+                    # Open the booking page in the user's normal browser (works when the backend
+                    # runs on the same PC). Airline sites often fail inside automated browsers.
+                    opened = False
+                    if os.getenv("OPEN_IN_DEFAULT_BROWSER", "1") != "0" and page.url.startswith("http"):
+                        try:
+                            opened = bool(webbrowser.open(page.url))
+                        except Exception:
+                            opened = False
+                    if opened:
+                        tail = ("\n\nI opened this booking page in your normal browser, because airline sites often "
+                                "fail inside automated browsers. Continue there: enter passenger details and pay yourself.")
+                    else:
+                        tail = (stuck + "\n\nThe browser stays open for you to finish "
+                                "(up to 15 minutes, or until you close its window).")
+                    await emit({"type": "done", "result": msg + tail + "\n\nPage link: " + page.url})
+                    if opened:
+                        return
                     deadline = time.time() + 900
                     while time.time() < deadline and not stop.is_set() and not page.is_closed():
                         await asyncio.sleep(1)
