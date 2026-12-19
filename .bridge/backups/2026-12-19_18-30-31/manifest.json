@@ -1,0 +1,45 @@
+{
+  "runId": "2026-12-19_18-30-31",
+  "timestamp": "2026-12-19T13:00:33.338Z",
+  "summary": "Implement Plan 03 (Planner-Execution Harness) on the planner-execution branch: immutable goal.json + mutable plan.json with mtime hot-reload, parallel Step 0 Thinker, narrow Executor context, inline step_done transitions, premature done guard, DOM-hash StallMonitor with 6 calculated thresholds, capped Thinker re-planner (max 3/task, 1/step), Ollama Qwen 14B think-preserving fallback, and full unit + live tests.",
+  "entries": [
+    {
+      "path": "plans/03-planner-execution-harness.md",
+      "action": "create",
+      "existedBefore": false
+    },
+    {
+      "path": "backend/runs/.gitignore",
+      "action": "create",
+      "existedBefore": false
+    },
+    {
+      "path": "description.md",
+      "action": "patch",
+      "existedBefore": true,
+      "backupRelPath": "files/description.md"
+    },
+    {
+      "path": "backend/planner.py",
+      "action": "create",
+      "existedBefore": false
+    },
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    },
+    {
+      "path": "backend/server.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/server.py"
+    },
+    {
+      "path": "backend/test_planner.py",
+      "action": "create",
+      "existedBefore": false
+    }
+  ]
+}

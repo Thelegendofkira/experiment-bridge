@@ -1,0 +1,13 @@
+Command   : git checkout -B planner-execution && git status -sb && git log -n 2 --oneline
+CWD       : .
+Reason    : Create and switch to planner-execution branch off dev
+Status    : executed
+Exit Code : 0
+Timed Out : false
+Duration  : 489 ms
+------------------------------------------------------------
+Switched to a new branch 'planner-execution'
+## planner-execution
+?? .bridge/logs/2026-12-19_18-23-15/03-cmd-01.log
+0a9e148 chore: save Plan 01-02 and thinking-mode recovery baseline on dev
+8c77144 Latest agent updates: flights, handoff to normal browser

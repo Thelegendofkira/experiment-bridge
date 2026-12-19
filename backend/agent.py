@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 import webbrowser
 from datetime import date
 from urllib import error as urlerror
@@ -37,6 +38,16 @@ except ImportError:
     async_playwright = None
     HAS_PATCHRIGHT = False
 
+from planner import (
+    PLANNER_INIT_SYSTEM,
+    PLANNER_REPLAN_SYSTEM,
+    PlannerStore,
+    StallMonitor,
+    build_fallback_plan,
+    compute_dom_hash,
+    compute_text_hash,
+)
+
 load_dotenv()
 
 MODEL = (os.getenv("GEMINI_MODEL") or os.getenv("GEMINI_FAST_MODEL") or "gemini-3.1-flash-lite").strip()
@@ -46,6 +57,8 @@ MODELS = [
     if m.strip()
 ]
 THINKING_BUDGET = int(os.getenv("GEMINI_THINKING_BUDGET", "1024"))
+PLANNER_THINKING_BUDGET = int(os.getenv("GEMINI_PLANNER_THINKING_BUDGET", "2048"))
+RUNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs")
 
 _GENAI_CLIENT = None
 _DISCOVERED_LOCAL_MODEL = None
@@ -197,12 +210,13 @@ def _discover_ollama_qwen_tag(base_url, fallback_model):
     return fallback_model
 
 
-def _call_local_qwen_sync(system_text, user_prompt):
+def _call_local_qwen_sync(system_text, user_prompt, preserve_think=False):
+    """Call local Ollama or OpenAI-compatible Qwen 14B.
+    When preserve_think=True (Thinker/Re-Planner), omits Ollama's 'format: json' so Qwen3 emits <think> reasoning."""
     info = get_local_llm_info()
     base_url = info["url"].rstrip("/")
     model_name = info["model"] or "qwen2.5:14b"
 
-    # OpenAI-compatible server (LM Studio, vLLM, llama.cpp, or Ollama /v1)
     if "/v1" in base_url or base_url.endswith("/chat/completions"):
         endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
         body = {
@@ -212,44 +226,189 @@ def _call_local_qwen_sync(system_text, user_prompt):
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.1,
-            "max_tokens": 380,
-            "response_format": {"type": "json_object"},
+            "max_tokens": 900 if preserve_think else 380,
         }
-        res = _http_json(endpoint, payload=body, timeout=35)
+        if not preserve_think:
+            body["response_format"] = {"type": "json_object"}
+        res = _http_json(endpoint, payload=body, timeout=45 if preserve_think else 35)
         content = res["choices"][0]["message"]["content"]
         return extract_json_object(content), model_name
 
-    # Native Ollama (/api/chat) with automatic /api/tags fallback if tag differs
     endpoint = f"{base_url}/api/chat"
 
     def build_ollama_payload(m_name):
-        return {
+        payload = {
             "model": m_name,
             "messages": [
                 {"role": "system", "content": system_text},
                 {"role": "user", "content": user_prompt},
             ],
-            "format": "json",
             "stream": False,
-            "options": {"temperature": 0.1, "num_predict": 450},
+            "options": {"temperature": 0.1, "num_predict": 1000 if preserve_think else 450},
         }
+        if not preserve_think:
+            payload["format"] = "json"
+        return payload
 
+    timeout_s = 45 if preserve_think else 35
     try:
-        res = _http_json(endpoint, payload=build_ollama_payload(model_name), timeout=35)
+        res = _http_json(endpoint, payload=build_ollama_payload(model_name), timeout=timeout_s)
         used_model = model_name
     except urlerror.HTTPError as he:
         if he.code != 404:
             raise
         discovered = _discover_ollama_qwen_tag(base_url, model_name)
-        res = _http_json(endpoint, payload=build_ollama_payload(discovered), timeout=35)
+        res = _http_json(endpoint, payload=build_ollama_payload(discovered), timeout=timeout_s)
         used_model = discovered
 
     content = (res.get("message") or {}).get("content", "")
     return extract_json_object(content), used_model
 
 
-async def call_local_qwen_fallback(system_text, user_prompt):
-    return await asyncio.to_thread(_call_local_qwen_sync, system_text, user_prompt)
+async def call_local_qwen_fallback(system_text, user_prompt, preserve_think=False):
+    return await asyncio.to_thread(_call_local_qwen_sync, system_text, user_prompt, preserve_think)
+
+
+async def invoke_llm_json(
+    system_text,
+    user_prompt,
+    shot=None,
+    shot_mime="image/jpeg",
+    thinking_budget=0,
+    timeout_s=None,
+    on_model_note=None,
+    preserve_local_think=False,
+):
+    """Unified Cloud Gemini -> Local Qwen 14B JSON caller shared by Executor and Thinker."""
+    models = [
+        m.strip()
+        for m in os.getenv("GEMINI_MODELS", ",".join(MODELS or [MODEL])).split(",")
+        if m.strip()
+    ] or [MODEL]
+
+    local_info = get_local_llm_info()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    last_cloud_err = None
+    req_timeout = timeout_s or (45 if thinking_budget > 0 else 30)
+
+    if api_key and api_key.lower() != "local" and genai is not None:
+        try:
+            client = get_genai_client()
+            contents = [types.Part.from_bytes(data=shot, mime_type=shot_mime), user_prompt] if shot else [user_prompt]
+            for model_name in models:
+                try:
+                    cfg_kwargs = dict(
+                        system_instruction=system_text,
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    )
+                    if hasattr(types, "ThinkingConfig"):
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=int(thinking_budget))
+
+                    resp = await asyncio.wait_for(
+                        client.aio.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=types.GenerateContentConfig(**cfg_kwargs),
+                        ),
+                        timeout=req_timeout,
+                    )
+                    return extract_json_object(resp.text)
+                except Exception as e:
+                    if "thinking" in str(e).lower():
+                        try:
+                            resp = await asyncio.wait_for(
+                                client.aio.models.generate_content(
+                                    model=model_name,
+                                    contents=contents,
+                                    config=types.GenerateContentConfig(
+                                        system_instruction=system_text,
+                                        response_mime_type="application/json",
+                                        temperature=0.2,
+                                    ),
+                                ),
+                                timeout=req_timeout,
+                            )
+                            return extract_json_object(resp.text)
+                        except Exception as inner_e:
+                            e = inner_e
+                    last_cloud_err = e
+                    print(f"   {model_name} failed: {str(e)[:70]}")
+                    await asyncio.sleep(0.3)
+        except Exception as client_err:
+            last_cloud_err = client_err
+
+    if local_info["enabled"]:
+        try:
+            action_obj, used_local = await call_local_qwen_fallback(
+                system_text, user_prompt, preserve_think=preserve_local_think
+            )
+            if on_model_note:
+                await on_model_note(f"model: Cloud Gemini unavailable; used local backup ({used_local})")
+            return action_obj
+        except Exception as local_err:
+            if last_cloud_err is not None:
+                raise RuntimeError(
+                    f"Cloud Gemini failed ({str(last_cloud_err)[:80]}) and Local Qwen backup failed ({str(local_err)[:80]})"
+                ) from local_err
+            raise
+
+    if last_cloud_err is not None:
+        raise last_cloud_err
+    get_genai_client()
+    raise RuntimeError("No LLM configured")
+
+
+async def thinker_init_plan(task, site_plan, on_model_note=None):
+    """Run Step 0 Thinker in parallel with Chrome startup to build goal.json + outcome milestones."""
+    sites_str = ", ".join(f"{h} ({u})" for h, u in site_plan)
+    prompt = f"TODAY: {date.today().isoformat()}\nTASK: {task}\nPLANNED SITES: {sites_str}\n\nOutput the JSON milestone plan."
+    budget = int(os.getenv("GEMINI_PLANNER_THINKING_BUDGET", str(PLANNER_THINKING_BUDGET)))
+    try:
+        res = await invoke_llm_json(
+            PLANNER_INIT_SYSTEM,
+            prompt,
+            shot=None,
+            thinking_budget=budget,
+            timeout_s=15,
+            on_model_note=on_model_note,
+            preserve_local_think=True,
+        )
+        if isinstance(res, dict) and isinstance(res.get("steps"), list) and res["steps"]:
+            return res
+    except Exception as e:
+        print(f"   Step 0 Thinker fallback ({str(e)[:70]})")
+    return build_fallback_plan(task, site_plan)
+
+
+async def thinker_replan(store, shot, url, elements, text, history, saved, stall_reason, on_model_note=None):
+    """Wake Thinker on stall/loop threshold: reads full goal.json + plan.json + live screen and rewrites plan + next_action."""
+    el_lines = "\n".join(format_element_line(e) for e in elements)
+    hist = "\n".join(history[-12:]) or "none"
+    saved_lines = "\n".join(f"{i+1}. {format_saved_item(s)}" for i, s in enumerate(saved)) or "none"
+    prompt = (
+        f"STALL REASON: {stall_reason}\n"
+        f"TODAY: {date.today().isoformat()}\n"
+        f"CURRENT URL: {url}\n\n"
+        f"IMMUTABLE GOAL (goal.json):\n{json.dumps(store.goal, indent=2)}\n\n"
+        f"CURRENT PLAN (plan.json):\n{json.dumps(store.plan, indent=2)}\n\n"
+        f"SAVED ITEMS:\n{saved_lines}\n\n"
+        f"INTERACTIVE ELEMENTS:\n{el_lines}\n\n"
+        f"PAGE TEXT:\n{text[:1800]}\n\n"
+        f"RECENT STEPS:\n{hist}\n\n"
+        "Diagnose why it stalled, rewrite remaining_steps, and return the immediate corrective next_action JSON."
+    )
+    budget = int(os.getenv("GEMINI_PLANNER_THINKING_BUDGET", str(PLANNER_THINKING_BUDGET)))
+    return await invoke_llm_json(
+        PLANNER_REPLAN_SYSTEM,
+        prompt,
+        shot=shot,
+        shot_mime="image/jpeg",
+        thinking_budget=budget,
+        timeout_s=45,
+        on_model_note=on_model_note,
+        preserve_local_think=True,
+    )
 
 
 def default_profile_dir_for_platform(platform_name=None, env=None):
@@ -372,8 +531,7 @@ class PauseController:
 
 
 class StuckDetector:
-    """Zero-latency Python detector for A->A repeats, A->B->A->B modal cycles, and action errors.
-    Triggers Thinking Mode recovery turns instead of switching to a separate model."""
+    """Kept for backward compatibility with Plan 02 tests; triggers Thinking Mode on A->A or A->B->A->B cycles."""
 
     def __init__(self):
         self.sigs = []
@@ -406,16 +564,14 @@ class StuckDetector:
         if len(self.sigs) > 8:
             self.sigs.pop(0)
 
-        # 1. Immediate repeat (A -> A), excluding intentional scrolling
         if act_type not in ("scroll", "scroll_up") and len(self.sigs) >= 2 and self.sigs[-1] == self.sigs[-2]:
             self.thinking_turns_left = 2
             self.warning = (
                 f"LOOP DETECTED: You repeated {act_type} on '{target_key}' with no progress. "
-                "Inspect field labels vs val carefully (a field may be empty or unselected) and try a different element."
+                "Inspect field labels vs val carefully and try a different element."
             )
             return True
 
-        # 2. Alternating 2-step cycle (A -> B -> A -> B, e.g. action button <-> validation dialog)
         if len(self.sigs) >= 4 and self.sigs[-4:-2] == self.sigs[-2:]:
             self.thinking_turns_left = 2
             act_a, target_a, _host_a = self.sigs[-2]
@@ -571,28 +727,28 @@ def detect_block_from_signals(url, title, body_text, visible_iframes, nav_status
     return None
 
 
-SYSTEM = """You are NaviAgent, an AI controlling a browser to complete the user's task.
-Reply with ONE JSON object only:
-{"thought": "...", "action": "goto", "url": "https://..."}
-{"thought": "...", "action": "click", "id": 12}
-{"thought": "...", "action": "type", "id": 5, "text": "hello", "enter": true}
-{"thought": "...", "action": "scroll", "direction": "down"}
-{"thought": "...", "action": "press", "key": "Enter"}
-{"thought": "...", "action": "go_back"}
-{"thought": "...", "action": "close_tab"}
-{"thought": "...", "action": "save", "items": [{"site": "amazon.in", "product": "...", "price": "Rs 499", "notes": "4.5*, free delivery", "link": "https://..."}]}
-{"thought": "...", "action": "extract", "data": "..."}
+SYSTEM = """You are NaviAgent, a fast browser Executor working through ONE active milestone at a time.
+Reply with ONE JSON object only (include "step_done": true on your action whenever the ACTIVE STEP's DONE WHEN condition is now satisfied):
+{"thought": "...", "action": "goto", "url": "https://...", "step_done": false}
+{"thought": "...", "action": "click", "id": 12, "step_done": false}
+{"thought": "...", "action": "type", "id": 5, "text": "hello", "enter": true, "step_done": false}
+{"thought": "...", "action": "scroll", "direction": "down", "step_done": false}
+{"thought": "...", "action": "press", "key": "Enter", "step_done": false}
+{"thought": "...", "action": "go_back", "step_done": false}
+{"thought": "...", "action": "close_tab", "step_done": false}
+{"thought": "...", "action": "save", "items": [{"site": "amazon.in", "product": "...", "price": "Rs 499", "notes": "4.5*, free delivery", "link": "https://..."}], "step_done": true}
+{"thought": "...", "action": "extract", "data": "...", "step_done": false}
 {"thought": "...", "action": "ask_human", "question": "..."}
-{"thought": "...", "action": "wait"}
+{"thought": "...", "action": "wait", "step_done": false}
 {"thought": "...", "action": "handoff", "message": "..."}
 {"thought": "...", "action": "done", "result": "..."}
 
 Rules:
+- Focus strictly on the ACTIVE STEP and obey all HARD CONSTRAINTS. Do not jump ahead to NEXT STEP PREVIEW.
 - Pick element ids strictly from INTERACTIVE ELEMENTS. Read label="..." vs val="..." carefully.
 - Fill each distinct form field by its own id; set "enter": true for search boxes or tag/chip inputs that commit on Enter.
 - Batch save all items from a results page in ONE "save" call using "items": [...]. Put ratings/taxes/cancellation in "notes".
 - Use "close_tab" after inspecting a detail tab, or "go_back" to return to results.
-- Visit every site in PLAN in order before "done" unless skipped by user.
 - Never enter passwords, cards, or OTPs—use "handoff" when login or payment is required. Never repeat a failed click."""
 
 FLIGHT_RULES = """
@@ -839,6 +995,7 @@ async def decide(
     loop_warning="",
     shot_mime="image/jpeg",
     on_model_note=None,
+    active_step_context="",
 ):
     system_text = SYSTEM + (FLIGHT_RULES if is_flight_task(task) else "")
     el_lines = "\n".join(format_element_line(e) for e in elements)
@@ -847,91 +1004,31 @@ async def decide(
         f"{i+1}. {format_saved_item(s)}" for i, s in enumerate(saved)
     ) or "nothing saved yet"
     warn_block = f"\nWARNING: {loop_warning}\n" if loop_warning else ""
+
+    # Narrow Executor view: when active_step_context is supplied, hide the full plan so the model stays focused
+    if active_step_context:
+        mission_block = f"{active_step_context}\n\nSITE STATUS:\n{plan_text}"
+    else:
+        mission_block = f"TASK: {task}\n\nPLAN:\n{plan_text}"
+
     prompt = (
-        f"TASK: {task}\nTODAY: {date.today().isoformat()}\n{step_info}\nCURRENT URL: {url}\n"
+        f"TODAY: {date.today().isoformat()}\n{step_info}\nCURRENT URL: {url}\n"
         f"{warn_block}\n"
-        f"PLAN:\n{plan_text}\n\n"
+        f"{mission_block}\n\n"
         f"SAVED ITEMS:\n{saved_lines}\n\n"
         f"INTERACTIVE ELEMENTS:\n{el_lines}\n\n"
         f"PAGE TEXT:\n{text}\n\nPREVIOUS STEPS:\n{hist}\n\nReply with ONE JSON action."
     )
 
-    models = [
-        m.strip()
-        for m in os.getenv("GEMINI_MODELS", ",".join(MODELS or [MODEL])).split(",")
-        if m.strip()
-    ] or [MODEL]
-
-    local_info = get_local_llm_info()
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    last_cloud_err = None
-    req_timeout = 45 if thinking_budget > 0 else 30
-
-    # 1. Try Cloud Gemini models first (0-thinking for routine steps; thinking_budget > 0 for loop recovery)
-    if api_key and api_key.lower() != "local" and genai is not None:
-        try:
-            client = get_genai_client()
-            for model_name in models:
-                try:
-                    cfg_kwargs = dict(
-                        system_instruction=system_text,
-                        response_mime_type="application/json",
-                        temperature=0.2,
-                    )
-                    if hasattr(types, "ThinkingConfig"):
-                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=int(thinking_budget))
-
-                    resp = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model_name,
-                            contents=[types.Part.from_bytes(data=shot, mime_type=shot_mime), prompt],
-                            config=types.GenerateContentConfig(**cfg_kwargs),
-                        ),
-                        timeout=req_timeout,
-                    )
-                    return extract_json_object(resp.text)
-                except Exception as e:
-                    if "thinking" in str(e).lower():
-                        try:
-                            resp = await asyncio.wait_for(
-                                client.aio.models.generate_content(
-                                    model=model_name,
-                                    contents=[types.Part.from_bytes(data=shot, mime_type=shot_mime), prompt],
-                                    config=types.GenerateContentConfig(
-                                        system_instruction=system_text,
-                                        response_mime_type="application/json",
-                                        temperature=0.2,
-                                    ),
-                                ),
-                                timeout=req_timeout,
-                            )
-                            return extract_json_object(resp.text)
-                        except Exception as inner_e:
-                            e = inner_e
-                    last_cloud_err = e
-                    print(f"   {model_name} failed: {str(e)[:70]}")
-                    await asyncio.sleep(0.4)
-        except Exception as client_err:
-            last_cloud_err = client_err
-
-    # 2. Automatic Local Qwen 14B Backup when cloud Gemini fails or quota is exhausted
-    if local_info["enabled"]:
-        try:
-            action_obj, used_local = await call_local_qwen_fallback(system_text, prompt)
-            if on_model_note:
-                await on_model_note(f"model: Cloud Gemini unavailable; used local backup ({used_local})")
-            return action_obj
-        except Exception as local_err:
-            if last_cloud_err is not None:
-                raise RuntimeError(
-                    f"Cloud Gemini failed ({str(last_cloud_err)[:80]}) and Local Qwen backup failed ({str(local_err)[:80]})"
-                ) from local_err
-            raise
-
-    if last_cloud_err is not None:
-        raise last_cloud_err
-    get_genai_client()
-    raise RuntimeError("No LLM configured")
+    return await invoke_llm_json(
+        system_text,
+        prompt,
+        shot=shot,
+        shot_mime=shot_mime,
+        thinking_budget=thinking_budget,
+        on_model_note=on_model_note,
+        preserve_local_think=False,
+    )
 
 
 async def act(page, context, a, elements, mouse_pos, stop, pause_ctrl=None):
@@ -1077,7 +1174,7 @@ async def check_page_blocked(page, text, title, iframes, nav_state):
     return detect_block_from_signals(page.url, title, text, all_iframes, nav_status=status, nav_headers=headers)
 
 
-async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
+async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45, task_id=None):
     """emit(event) sends updates to the UI. confirm(question) asks the human. stop is an asyncio.Event."""
     if pause_ctrl is None:
         pause_ctrl = PauseController()
@@ -1096,10 +1193,30 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
         })
         return
 
+    run_id = str(task_id or uuid.uuid4().hex[:12])
+    store = PlannerStore(os.path.join(RUNS_DIR, run_id))
+    stall_monitor = StallMonitor()
+
     async with BROWSER_LOCK:
         profile_dir = get_profile_dir()
         os.makedirs(profile_dir, exist_ok=True)
         channel = os.getenv("BROWSER_CHANNEL", "chrome").strip() or "chrome"
+
+        plan = plan_sites(task)
+        if is_flight_task(task):
+            max_steps = max(max_steps, 60)
+        _start_host, start_url = plan[0]
+
+        async def init_note(msg):
+            await emit({"type": "log", "step": 0, "level": "info", "message": msg})
+
+        # Launch Step 0 Thinker in parallel with Chrome launch & start-page navigation (~0s net latency)
+        skip_remote_init = host_of(start_url).startswith("127.0.0.1") or host_of(start_url).startswith("localhost")
+        planner_task = (
+            asyncio.create_task(thinker_init_plan(task, plan, on_model_note=init_note))
+            if not skip_remote_init
+            else None
+        )
 
         async with async_playwright() as p:
             try:
@@ -1110,6 +1227,8 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                     no_viewport=True,
                 )
             except Exception as e:
+                if planner_task and not planner_task.done():
+                    planner_task.cancel()
                 await emit({
                     "type": "error",
                     "message": (
@@ -1138,11 +1257,6 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
 
             context.on("page", on_new_page)
 
-            plan = plan_sites(task)
-            if is_flight_task(task):
-                max_steps = max(max_steps, 60)
-            _start_host, start_url = plan[0]
-
             await emit({
                 "type": "log",
                 "step": 0,
@@ -1162,6 +1276,25 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                     "message": f"Initial load warning for {start_url}: {str(e)[:90]}",
                 })
 
+            # Collect Step 0 Thinker output and persist immutable goal.json + live plan.json
+            init_plan = await planner_task if planner_task else build_fallback_plan(task, plan)
+            store.write_goal(
+                task,
+                hard_constraints=init_plan.get("hard_constraints", []),
+                success_criteria=init_plan.get("success_criteria", task),
+            )
+            store.write_plan(init_plan.get("steps", []))
+            active_m = store.get_active_step()
+            await emit({
+                "type": "log",
+                "step": 0,
+                "level": "info",
+                "message": (
+                    f"planner: Created goal.json + {len(store.plan['steps'])} milestones in runs/{run_id}/ | "
+                    f"Active #1: {active_m['goal'] if active_m else 'done'}"
+                ),
+            })
+
             history, errors = [], 0
             saved = []
             visited = set()
@@ -1171,8 +1304,8 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
             booking_approved = False
             booking_nudges = 0
             mouse_pos = {"x": random.uniform(220.0, 580.0), "y": random.uniform(160.0, 440.0)}
-            stuck_detector = StuckDetector()
             cached_snapshot = None
+            pending_stall_reason = None
 
             try:
                 for step in range(1, max_steps + 1):
@@ -1200,7 +1333,20 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                             await emit({"type": "stopped"})
                             return
                         nav_state["status"] = None
+                        store.sync_if_modified()
+                        stall_monitor.reset_milestone()
+                        pending_stall_reason = None
                         history.append(f"Step {step}: human took over manually and resumed on {page.url}")
+
+                    # Hot-reload plan.json if edited externally mid-run
+                    if store.sync_if_modified():
+                        stall_monitor.reset_milestone()
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "info",
+                            "message": "planner: Detected external edit to plan.json and reloaded active step",
+                        })
 
                     # Follow the website if it opened a new tab
                     if new_pages:
@@ -1224,7 +1370,7 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                         page = context.pages[-1]
                         ensure_monitored(page)
 
-                    # 1. PERCEIVE (reuse snapshot if previous turn was non-mutating like save/extract)
+                    # 1. PERCEIVE (reuse snapshot if previous turn was non-mutating like save/extract/premature done)
                     cur_host = host_of(page.url)
                     if cur_host:
                         visited.add(cur_host)
@@ -1335,43 +1481,93 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                     open_tab_count = len([pg for pg in context.pages if not pg.is_closed()])
                     step_info = f"STEP: {step} of {max_steps} | OPEN TABS: {open_tab_count}"
 
-                    # 2. DECIDE (Fast 0-thinking by default; Thinking Mode on loop/error; Local Qwen 14B Backup)
-                    recovery_budget = int(os.getenv("GEMINI_THINKING_BUDGET", str(THINKING_BUDGET)))
-                    active_budget, thinking_on = stuck_detector.consume_thinking_budget(recovery_budget)
-                    if thinking_on:
-                        await emit({
-                            "type": "log",
-                            "step": step,
-                            "level": "info",
-                            "message": f"model: Enabled thinking mode (budget={active_budget}) on {MODEL} to break loop/error",
-                        })
-
                     async def log_model_note(msg):
                         await emit({"type": "log", "step": step, "level": "info", "message": msg})
 
-                    try:
-                        a = await decide(
-                            task,
-                            shot,
-                            page.url,
-                            elements,
-                            text,
-                            history,
-                            saved,
-                            plan_text,
-                            step_info,
-                            thinking_budget=active_budget,
-                            loop_warning=stuck_detector.warning,
-                            shot_mime="image/jpeg",
-                            on_model_note=log_model_note,
-                        )
-                    except Exception as e:
-                        errors += 1
-                        await emit({"type": "log", "step": step, "level": "error", "message": f"LLM error: {e}"})
-                        if errors >= 3:
-                            await emit({"type": "error", "message": "Too many errors. Stopping."})
-                            return
-                        continue
+                    # 2. DECIDE — Thinker Re-Planner if stall threshold breached, else Fast Executor (0-thinking)
+                    a = None
+                    if pending_stall_reason:
+                        reason_now = pending_stall_reason
+                        pending_stall_reason = None
+                        if store.can_replan():
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "info",
+                                "message": f"planner: Stall threshold hit ({reason_now}); waking Thinker to rewrite plan.json",
+                            })
+                            try:
+                                replan_out = await thinker_replan(
+                                    store,
+                                    shot,
+                                    page.url,
+                                    elements,
+                                    text,
+                                    history,
+                                    saved,
+                                    reason_now,
+                                    on_model_note=log_model_note,
+                                )
+                                store.apply_replan(replan_out.get("remaining_steps", []))
+                                stall_monitor.reset_milestone()
+                                diag = str(replan_out.get("diagnosis", "")).strip()
+                                await emit({
+                                    "type": "log",
+                                    "step": step,
+                                    "level": "info",
+                                    "message": f"planner: Rewrote plan.json (v{store.plan['version']}): {diag[:120]}",
+                                })
+                                history.append(f"Step {step}: Thinker re-planned ({diag[:90]})")
+                                if isinstance(replan_out.get("next_action"), dict) and replan_out["next_action"].get("action"):
+                                    a = replan_out["next_action"]
+                            except Exception as rp_err:
+                                await emit({
+                                    "type": "log",
+                                    "step": step,
+                                    "level": "error",
+                                    "message": f"planner: Re-plan failed ({str(rp_err)[:80]}), continuing with Thinking Mode",
+                                })
+                        else:
+                            # Hard cap reached (max 3/task or 1/milestone) -> ask human to intervene safely
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "error",
+                                "message": f"planner: Re-plan cap reached after {reason_now}. Pausing for human takeover.",
+                            })
+                            pause_ctrl.request_pause(
+                                f"Agent stalled ({reason_now}) and reached its re-plan limit. "
+                                "Fix the step manually in Chrome, then click Resume."
+                            )
+                            cached_snapshot = None
+                            continue
+
+                    if a is None:
+                        store.increment_active_attempts()
+                        active_ctx = store.get_executor_context()
+                        try:
+                            a = await decide(
+                                task,
+                                shot,
+                                page.url,
+                                elements,
+                                text,
+                                history,
+                                saved,
+                                plan_text,
+                                step_info,
+                                thinking_budget=0,
+                                shot_mime="image/jpeg",
+                                on_model_note=log_model_note,
+                                active_step_context=active_ctx,
+                            )
+                        except Exception as e:
+                            errors += 1
+                            await emit({"type": "log", "step": step, "level": "error", "message": f"LLM error: {e}"})
+                            if errors >= 3:
+                                await emit({"type": "error", "message": "Too many errors. Stopping."})
+                                return
+                            continue
 
                     # Checkpoint 3: If user clicked Pause while LLM was thinking, withhold stale action and re-perceive
                     if pause_ctrl.manual_pause:
@@ -1393,6 +1589,8 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                             await emit({"type": "stopped"})
                             return
                         nav_state["status"] = None
+                        store.sync_if_modified()
+                        stall_monitor.reset_milestone()
                         history.append(f"Step {step}: human paused and resumed on {page.url}")
                         continue
 
@@ -1403,8 +1601,21 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                         "message": f'{a.get("action")}: {a.get("thought", "")}',
                     })
 
-                    # Finished?
+                    # Premature "done" guard: block done if plan.json still has pending milestones
                     if a.get("action") == "done":
+                        if store.has_pending_steps():
+                            nxt_step, _all_done = store.advance_active_step()
+                            stall_monitor.reset_milestone()
+                            cached_snapshot = (elements, text, shot, title, iframes)
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "info",
+                                "message": f"planner: Blocked premature done; advancing to milestone #{nxt_step['id']}: {nxt_step['goal']}",
+                            })
+                            history.append(f"Step {step}: advanced to next milestone ({nxt_step['goal']})")
+                            continue
+
                         if pending and nudges < 2:
                             nudges += 1
                             names = ", ".join(h for h, _ in pending)
@@ -1461,6 +1672,7 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                                 })
                                 continue
 
+                        store.advance_active_step()
                         result = a.get("result", "")
                         table, cheapest = build_comparison(saved)
                         if table:
@@ -1475,6 +1687,25 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                         await emit({"type": "done", "result": result})
                         return
 
+                    async def maybe_advance_milestone():
+                        if bool(a.get("step_done")):
+                            nxt_m, all_done = store.advance_active_step()
+                            stall_monitor.reset_milestone()
+                            if nxt_m:
+                                await emit({
+                                    "type": "log",
+                                    "step": step,
+                                    "level": "info",
+                                    "message": f"planner: Completed milestone -> Next #{nxt_m['id']}: {nxt_m['goal']}",
+                                })
+                            elif all_done:
+                                await emit({
+                                    "type": "log",
+                                    "step": step,
+                                    "level": "info",
+                                    "message": "planner: All plan.json milestones marked done",
+                                })
+
                     # Batch or single Save (caches perception so next step skips redundant screenshot)
                     if a.get("action") == "save":
                         new_items = normalize_saved_items(a, host_of(page.url), page.url)
@@ -1487,14 +1718,14 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                                 "message": format_saved_item(item),
                             })
                         history.append(f"Step {step}: saved {len(new_items)} item(s) on {host_of(page.url)}")
-                        stuck_detector.record_action(a, elements, page.url)
+                        await maybe_advance_milestone()
                         cached_snapshot = (elements, text, shot, title, iframes)
                         errors = 0
                         continue
 
                     if a.get("action") == "extract":
                         history.append(f'Step {step}: extracted -> {a.get("data")}')
-                        stuck_detector.record_action(a, elements, page.url)
+                        await maybe_advance_milestone()
                         cached_snapshot = (elements, text, shot, title, iframes)
                         await emit({"type": "log", "step": step, "level": "data", "message": str(a.get("data"))})
                         continue
@@ -1502,7 +1733,7 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                     if a.get("action") == "ask_human":
                         ok = await confirm(a.get("question", "Continue?"))
                         history.append(f"Step {step}: asked human, answer={'yes' if ok else 'no'}")
-                        stuck_detector.record_action(a, elements, page.url)
+                        await maybe_advance_milestone()
                         cached_snapshot = (elements, text, shot, title, iframes)
                         if is_flight_task(task) and saved:
                             booking_asked = True
@@ -1587,15 +1818,21 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                                 cached_snapshot = (elements, text, shot, title, iframes)
                                 continue
 
-                    # Check for A->A or A->B->A->B loops BEFORE recording step history
-                    stuck_triggered = stuck_detector.record_action(a, elements, page.url)
-                    if stuck_triggered:
+                    # Record DOM fingerprint & check calculated stall thresholds
+                    dom_h = compute_dom_hash(page.url, elements, text)
+                    txt_h = compute_text_hash(text)
+                    stall_reason = stall_monitor.record_step(a, elements, host_of(page.url), dom_h, txt_h)
+                    if stall_reason:
+                        pending_stall_reason = stall_reason
                         await emit({
                             "type": "log",
                             "step": step,
                             "level": "error",
-                            "message": f"loop: {stuck_detector.warning}",
+                            "message": f"loop: {stall_reason}",
                         })
+                        # Freeze before repeating the bad action so Thinker can inspect & rewrite cleanly
+                        cached_snapshot = (elements, text, shot, title, iframes)
+                        continue
 
                     # 3. ACT (with action-aware stealth pacing)
                     try:
@@ -1608,9 +1845,12 @@ async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
                         elif a.get("id") is not None:
                             detail = f' id={a.get("id")}'
                         history.append(f"Step {step}: {a.get('action')}{detail} OK ({a.get('thought', '')[:70]})")
+                        await maybe_advance_milestone()
                     except Exception as e:
                         errors += 1
-                        stuck_detector.record_error(e)
+                        err_stall = stall_monitor.record_error(e)
+                        if err_stall:
+                            pending_stall_reason = err_stall
                         history.append(f"Step {step}: {a.get('action')} FAILED: {str(e)[:100]}")
                         await emit({
                             "type": "log",

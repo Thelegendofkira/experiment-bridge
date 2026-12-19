@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from agent import (
     MODEL,
+    PLANNER_THINKING_BUDGET,
     THINKING_BUDGET,
     PauseController,
     get_local_llm_info,
@@ -103,7 +104,7 @@ async def run_task(task_id, text):
             s["confirms"].pop(cid, None)
 
     try:
-        await run_agent(text, emit, confirm, s["stop"], pause_ctrl=s["pause"])
+        await run_agent(text, emit, confirm, s["stop"], pause_ctrl=s["pause"], task_id=task_id)
     except Exception as e:
         await q.put({"type": "error", "message": f"Agent crashed: {e}"})
     finally:
@@ -118,6 +119,7 @@ async def health():
         "profile_dir": get_profile_dir(),
         "model": MODEL,
         "recovery_thinking_budget": THINKING_BUDGET,
+        "planner_thinking_budget": PLANNER_THINKING_BUDGET,
         "local_backup": get_local_llm_info(),
     }
 
