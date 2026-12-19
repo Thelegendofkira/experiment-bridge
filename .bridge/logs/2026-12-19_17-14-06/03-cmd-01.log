@@ -1,0 +1,141 @@
+Command   : python test_stealth.py
+CWD       : backend
+Reason    : Run Plan 01 + Plan 02 unit and live Patchright stealth, Shadow DOM, Gmail form semantics, multi-tab, stuck-loop, and Qwen 14B backup tests
+Status    : executed
+Exit Code : 1
+Timed Out : false
+Duration  : 2316 ms
+------------------------------------------------------------
+test_block_detector_matrix (__main__.StealthAndCircuitBreakerTests.test_block_detector_matrix) ... ok
+test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry) ... Unhandled exception in client_connected_cb
+transport: <_ProactorSocketTransport closed>
+Traceback (most recent call last):
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 382, in handle_http
+    if path.startswith("/ratelimit"):
+       ^^^^^^^^^^^^^^^
+AttributeError: 'list' object has no attribute 'startswith'
+ERROR
+test_pause_controller_and_api_routes (__main__.StealthAndCircuitBreakerTests.test_pause_controller_and_api_routes) ... ok
+test_plan02_stuck_detector_batch_save_and_qwen_backup (__main__.StealthAndCircuitBreakerTests.test_plan02_stuck_detector_batch_save_and_qwen_backup) ... Unhandled exception in client_connected_cb
+transport: <_ProactorSocketTransport closed>
+Traceback (most recent call last):
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 178, in handle_ollama
+    content_len = int(low_h.split(":", 1).strip())
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'list' object has no attribute 'strip'
+ERROR
+test_windows_profile_quarantine_and_guards (__main__.StealthAndCircuitBreakerTests.test_windows_profile_quarantine_and_guards) ... ok
+
+======================================================================
+ERROR: test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 523, in test_live_patchright_local_server_stealth_and_zero_retry
+    asyncio.run(run_e2e())
+    ~~~~~~~~~~~^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 196, in run
+    return runner.run(main)
+           ~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 119, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\base_events.py", line 726, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 426, in run_e2e
+    await page.goto(f"http://127.0.0.1:{port}/shop", wait_until="domcontentloaded")
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\async_api\_generated.py", line 18022, in goto
+    await self._impl_obj.goto(
+    ...<4 lines>...
+    )
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_page.py", line 543, in goto
+    return await self._main_frame.goto(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_frame.py", line 138, in goto
+    await self._channel.send(
+        "goto", self._navigation_timeout, locals_to_params(locals())
+    )
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_connection.py", line 61, in send
+    return await self._connection.wrap_api_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+    )
+    ^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_connection.py", line 568, in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+patchright._impl._errors.Error: Page.goto: net::ERR_EMPTY_RESPONSE at http://127.0.0.1:55768/shop
+Call log:
+  - navigating to "http://127.0.0.1:55768/shop", waiting until "domcontentloaded"
+
+
+======================================================================
+ERROR: test_plan02_stuck_detector_batch_save_and_qwen_backup (__main__.StealthAndCircuitBreakerTests.test_plan02_stuck_detector_batch_save_and_qwen_backup)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 260, in test_plan02_stuck_detector_batch_save_and_qwen_backup
+    asyncio.run(test_qwen_fallback())
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 196, in run
+    return runner.run(main)
+           ~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 119, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\base_events.py", line 726, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 234, in test_qwen_fallback
+    act_res = await agent.decide(
+              ^^^^^^^^^^^^^^^^^^^
+    ...<10 lines>...
+    )
+    ^
+  File "C:\personal\NaviAgent\backend\agent.py", line 926, in decide
+    action_obj, used_local = await call_local_qwen_fallback(system_text, prompt)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\personal\NaviAgent\backend\agent.py", line 253, in call_local_qwen_fallback
+    return await asyncio.to_thread(_call_local_qwen_sync, system_text, user_prompt)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\threads.py", line 26, in to_thread
+    return await loop.run_in_executor(None, func_call)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\concurrent\futures\thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "C:\personal\NaviAgent\backend\agent.py", line 239, in _call_local_qwen_sync
+    res = _http_json(endpoint, payload=build_ollama_payload(model_name), timeout=35)
+  File "C:\personal\NaviAgent\backend\agent.py", line 172, in _http_json
+    with urlrequest.urlopen(req, timeout=timeout) as resp:
+         ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 189, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 489, in open
+    response = self._open(req, data)
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 506, in _open
+    result = self._call_chain(self.handle_open, protocol, protocol +
+                              '_open', req)
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 466, in _call_chain
+    result = func(*args)
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1347, in http_open
+    return self.do_open(http.client.HTTPConnection, req)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1322, in do_open
+    r = h.getresponse()
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 1478, in getresponse
+    response.begin()
+    ~~~~~~~~~~~~~~^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 343, in begin
+    version, status, reason = self._read_status()
+                              ~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 304, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\socket.py", line 723, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.564s
+
+FAILED (errors=2)

@@ -1,0 +1,95 @@
+{
+  "runId": "2026-12-19_14-03-02",
+  "timestamp": "2026-12-19T08:33:04.660Z",
+  "summary": "Implement Plan 01: Switch backend to Patchright driving real Google Chrome with Windows-first %LOCALAPPDATA% quarantined persistent profile, fail-closed launch, zero-DOM-mutation coordinate extraction (120 cap + elementFromPoint + cursor:pointer), Bezier human mouse/typing/scroll physics, multi-signal Zero-Retry Circuit Breaker, PauseController + Pause/Resume/Reset Profile API endpoints, React PauseBanner & takeover UI, and offline + local-server Patchright verification tests.",
+  "entries": [
+    {
+      "path": ".gitignore",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/.gitignore"
+    },
+    {
+      "path": "backend/.env.example",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/.env.example"
+    },
+    {
+      "path": "backend/requirements.txt",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/requirements.txt"
+    },
+    {
+      "path": "backend/test_pw.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_pw.py"
+    },
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    },
+    {
+      "path": "backend/server.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/server.py"
+    },
+    {
+      "path": "backend/test_stealth.py",
+      "action": "create",
+      "existedBefore": false
+    },
+    {
+      "path": "frontend/src/api.js",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/api.js"
+    },
+    {
+      "path": "frontend/src/useTask.js",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/useTask.js"
+    },
+    {
+      "path": "frontend/src/components/Header.jsx",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/components/Header.jsx"
+    },
+    {
+      "path": "frontend/src/components/TaskForm.jsx",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/components/TaskForm.jsx"
+    },
+    {
+      "path": "frontend/src/components/PauseBanner.jsx",
+      "action": "create",
+      "existedBefore": false
+    },
+    {
+      "path": "frontend/src/components/ActionLog.jsx",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/components/ActionLog.jsx"
+    },
+    {
+      "path": "frontend/src/App.jsx",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/App.jsx"
+    },
+    {
+      "path": "frontend/src/index.css",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/frontend/src/index.css"
+    }
+  ]
+}

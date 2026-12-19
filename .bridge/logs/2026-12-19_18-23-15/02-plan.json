@@ -1,0 +1,22 @@
+{
+  "repo": {
+    "name": "NaviAgent",
+    "id": "f91ab76f"
+  },
+  "summary": "Commit the current Plan 01 & Plan 02 baseline onto the dev branch, then create and switch to the planner-execution branch before writing Plan 03 code.",
+  "files": [],
+  "commands": [
+    {
+      "cwd": ".",
+      "reason": "Create/update dev branch and commit current working tree changes",
+      "command": "git checkout -B dev && git add -A && git commit --allow-empty -m \"chore: save Plan 01-02 and thinking-mode recovery baseline on dev\""
+    },
+    {
+      "cwd": ".",
+      "reason": "Create and switch to planner-execution branch off dev",
+      "command": "git checkout -B planner-execution && git status -sb && git log -n 2 --oneline"
+    }
+  ],
+  "requestedFiles": [],
+  "requestFullRepo": false
+}

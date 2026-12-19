@@ -1,0 +1,8 @@
+Command   : npm run build
+CWD       : frontend
+Reason    : Verify frontend Vite build succeeds
+Status    : skipped
+Exit Code : null
+Timed Out : false
+Duration  : 0 ms
+------------------------------------------------------------

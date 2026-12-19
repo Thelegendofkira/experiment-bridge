@@ -1,0 +1,13 @@
+{
+  "runId": "2026-12-19_14-20-58",
+  "timestamp": "2026-12-19T08:51:00.748Z",
+  "summary": "Pass caret=\"initial\" to page.screenshot() in backend/agent.py so Playwright/Patchright does not mutate INPUT style attributes during screenshots, then re-run python test_stealth.py.",
+  "entries": [
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    }
+  ]
+}

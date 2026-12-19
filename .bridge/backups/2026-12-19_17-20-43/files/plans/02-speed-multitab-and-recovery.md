@@ -1,0 +1,26 @@
+# Plan 02: Low-Latency Loop, Multi-Tab Navigation, Form Semantics & 3-Tier Model Recovery
+
+## Goal
+Cut per-step latency by ~50–65% without compromising anti-bot stealth, unlock multi-tab and Web Component workflows (`close_tab`, `go_back`, Open Shadow DOM, batch `save` with `notes`), fix rich-form blind spots exposed on Gmail (`contenteditable` body + separate `label` vs `val` reporting + `@domain` ignore in `plan_sites`), and implement a zero-bloat 3-tier model router: `gemini-3.1-flash-lite` for fast steps, automatic Python `StuckDetector` escalation (`A->A` and `A->B->A->B` cycles) to `gemini-helium`, and automatic fallback to local **Qwen 14B** (`Ollama` / OpenAI-compatible endpoint) when cloud Gemini errors or hits quota.
+
+## Use Cases
+- [ ] UC-1: **Fast JPEG Perception & Zero Double-Sleep** — `perceive()` captures compressed JPEG screenshots (`type="jpeg", quality=65, caret="initial"`) with zero DOM mutations and eliminates the redundant `900–1400ms` pre-snapshot sleep, while `act()` uses action-aware pacing (`goto`/navigating `click` vs fast `scroll`/`close_tab`/`go_back`).
+- [ ] UC-2: **Batch `save` with `notes` & Cached Perception** — The agent can save multiple items in one turn (`{"action": "save", "items": [...]}` or single-item `save`) including an optional `notes` field (ratings, taxes, cancellation, delivery), and non-mutating turns (`save`, `extract`, `ask_human`) reuse the current perception snapshot instead of re-screenshotting an unchanged page.
+- [ ] UC-3: **Multi-Tab & History Escape (`close_tab`, `go_back`)** — When a site opens detail listings in new tabs or navigates into a product page, the agent can execute `close_tab` or `go_back` to return cleanly to search results.
+- [ ] UC-4: **Rich Form & Open Shadow DOM Visibility** — `JS_EXTRACT` pierces open `shadowRoot` trees without mutating the DOM, preserves empty `[contenteditable="true"]` / `[role="textbox"]` editors (e.g., Gmail message body), and reports field `label` separately from current `val` so the model never confuses a populated Subject field with an empty Recipients field; `"send"` clicks require human confirmation and `@domain` email addresses in prompts are not misclassified as websites to visit.
+- [ ] UC-5: **Cycle-Aware Stuck-Loop Escalation (`FAST` -> `SMART`)** — Routine steps run on `GEMINI_FAST_MODEL` (`gemini-3.1-flash-lite`) with zero prompt bloat; if `act()` errors, repeats `A -> A`, or alternates in a 2-step cycle (`A -> B -> A -> B`, e.g., `Click Send -> Click OK -> Click Send -> Click OK`), Python injects a targeted loop-break warning and escalates the next 2 turns to `GEMINI_SMART_MODEL` (`gemini-helium`) before returning to fast mode.
+- [ ] UC-6: **Local Qwen 14B Backup (`LOCAL_LLM_URL`)** — If all configured cloud Gemini models fail (e.g., HTTP `429` quota exhaustion or network error) or `GEMINI_API_KEY=local`, `decide()` automatically falls back to the user's local Qwen 14B instance (supporting both Ollama `/api/chat` with `/api/tags` auto-discovery and OpenAI-compatible `/v1/chat/completions`), strips `<think>` blocks, and continues the task seamlessly.
+
+## Edge Cases
+- [ ] EC-1: **2-step alternating dialog loops (`A -> B -> A -> B`)** — Alternating between clicking an action button (`Send`) and dismissing an error modal (`OK`) must be caught by `StuckDetector` even though consecutive actions differ.
+- [ ] EC-2: **Empty `[contenteditable="true"]` & filled `<input>` label loss** — Typing into `<input aria-label="Subject">` must NOT hide its `"Subject"` label in `INTERACTIVE ELEMENTS`, and an empty `<div contenteditable="true" aria-label="Message Body">` must NOT be filtered out.
+- [ ] EC-3: **`close_tab` on the last remaining tab** — Calling `close_tab` when only 1 browser tab is open must not close the browser context; it safely falls back to `go_back()` while keeping the session alive.
+- [ ] EC-4: **Local Qwen tag mismatch & `<think>` output** — If `LOCAL_LLM_MODEL` (`qwen2.5:14b`) differs slightly from the installed Ollama tag (e.g., `qwen3:14b` or `qwen2.5:14b-instruct`), the backup client queries `/api/tags` once to pick the installed `qwen` model and strips `<think>...</think>` wrappers before parsing JSON.
+- [ ] EC-5: **Cache invalidation on Pause / Take Over** — If `save` caches a perception snapshot and the user clicks **Pause / Take Over**, resuming must invalidate `cached_snapshot` and capture a fresh screenshot of the user's manual changes.
+
+## Verification Tests (Required Before Checking Off)
+- [ ] TEST-1: Run `python test_stealth.py` in `backend/` — all Plan 01 + Plan 02 unit and live Patchright Chrome tests pass (zero DOM mutation with JPEG `caret="initial"`, Open Shadow DOM extraction, Gmail-style `label` + `val` + empty `contenteditable` extraction, input replacement without concatenation, batch `save` with `notes`, `close_tab`, `StuckDetector` `A->A` + `A->B->A->B` escalation, and mock Ollama Qwen 14B auto-discovery + `<think>` stripping fallback).
+- [ ] TEST-2: Run `npm run lint` and `npm run build` in `frontend/` — exits with code `0`.
+
+## Status
+- Verified Live: [ ]

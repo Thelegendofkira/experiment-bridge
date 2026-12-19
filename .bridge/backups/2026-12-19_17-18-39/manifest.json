@@ -1,0 +1,19 @@
+{
+  "runId": "2026-12-19_17-18-39",
+  "timestamp": "2026-12-19T11:48:40.659Z",
+  "summary": "Generalize the 3 Gmail-specific spots in backend/agent.py (SYSTEM prompt, StuckDetector warning, and uniform plan_sites() email filtering), fix the mock HTTP server parsing in backend/test_stealth.py, and re-run python test_stealth.py.",
+  "entries": [
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    },
+    {
+      "path": "backend/test_stealth.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_stealth.py"
+    }
+  ]
+}

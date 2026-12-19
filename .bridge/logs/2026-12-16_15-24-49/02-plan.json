@@ -1,0 +1,23 @@
+{
+  "repo": {
+    "name": "NaviAgent",
+    "id": "f91ab76f"
+  },
+  "summary": "Update backend/test_all.py to list every eligible Gemini model on the user's API key, compare against models configured in .env, test each one with a real vision + JSON request, and print ready-to-paste GEMINI_MODEL and GEMINI_MODELS lines sorted fastest-first.",
+  "files": [
+    {
+      "path": "backend/test_all.py",
+      "action": "update",
+      "content": "import os\nimport struct\nimport time\nimport zlib\nfrom dotenv import load_dotenv\nfrom google import genai\nfrom google.genai import types\n\nload_dotenv()\n\nSKIP_KEYWORDS = (\n    \"tts\", \"image\", \"imagen\", \"live\", \"audio\", \"native\",\n    \"transcribe\", \"embedding\", \"veo\", \"robotics\", \"aqa\",\n)\n\n\ndef make_tiny_png():\n    \"\"\"Build a valid 16x16 RGB PNG in memory to test vision input.\"\"\"\n    w, h = 16, 16\n    raw = b\"\".join(b\"\\x00\" + b\"\\x40\\x80\\xff\" * w for _ in range(h))\n\n    def chunk(tag, data):\n        crc = zlib.crc32(tag + data) & 0xFFFFFFFF\n        return struct.pack(\">I\", len(data)) + tag + data + struct.pack(\">I\", crc)\n\n    ihdr = struct.pack(\">IIBBBBB\", w, h, 8, 2, 0, 0, 0)\n    return (\n        b\"\\x89PNG\\r\\n\\x1a\\n\"\n        + chunk(b\"IHDR\", ihdr)\n        + chunk(b\"IDAT\", zlib.compress(raw))\n        + chunk(b\"IEND\", b\"\")\n    )\n\n\ndef main():\n    api_key = os.getenv(\"GEMINI_API_KEY\", \"\").strip()\n    if not api_key:\n        print(\"ERROR: GEMINI_API_KEY is missing in backend/.env\")\n        return\n\n    client = genai.Client(api_key=api_key)\n\n    # 1. Read whatever models are currently configured in backend/.env\n    env_single = os.getenv(\"GEMINI_MODEL\", \"\").strip()\n    env_list = [m.strip() for m in os.getenv(\"GEMINI_MODELS\", \"\").split(\",\") if m.strip()]\n    configured = list(dict.fromkeys(([env_single] if env_single else []) + env_list))\n\n    # 2. Discover all models actually available on this API key\n    listed_all = set()\n    discovered = []\n    try:\n        for m in client.models.list():\n            name = m.name.replace(\"models/\", \"\")\n            listed_all.add(name)\n            low = name.lower()\n            if any(s in low for s in SKIP_KEYWORDS):\n                continue\n            if any(k in low for k in (\"flash\", \"pro\", \"hydrogen\", \"gemma\")):\n                discovered.append(name)\n    except Exception as e:\n        print(f\"ERROR calling models.list(): {e}\")\n        return\n\n    discovered.sort()\n    to_test = list(dict.fromkeys(configured + discovered))\n\n    print(f\"Found {len(discovered)} candidate models on your API key.\")\n    print(f\"Testing {len(to_test)} models with Vision (PNG) + JSON output...\\n\")\n    print(f\"{'STATUS':<6} {'MODEL':<34} {'IN_ACCOUNT':<10} {'TIME':<7} DETAIL\")\n    print(\"-\" * 95)\n\n    img_part = types.Part.from_bytes(data=make_tiny_png(), mime_type=\"image/png\")\n    cfg = types.GenerateContentConfig(\n        response_mime_type=\"application/json\",\n        temperature=0.2,\n    )\n\n    working = []\n    for name in to_test:\n        in_acct = \"YES\" if name in listed_all else \"NO\"\n        t0 = time.perf_counter()\n        try:\n            resp = client.models.generate_content(\n                model=name,\n                contents=[img_part, 'Reply with JSON: {\"ok\": true}'],\n                config=cfg,\n            )\n            dt = time.perf_counter() - t0\n            preview = (resp.text or \"\").strip().replace(\"\\n\", \" \")[:35]\n            print(f\"{'PASS':<6} {name:<34} {in_acct:<10} {dt:5.2f}s  {preview}\")\n            working.append((dt, name))\n        except Exception as e:\n            dt = time.perf_counter() - t0\n            err = str(e).replace(\"\\n\", \" \")[:60]\n            print(f\"{'FAIL':<6} {name:<34} {in_acct:<10} {dt:5.2f}s  {err}\")\n\n    print(\"-\" * 95)\n    if working:\n        working.sort(key=lambda x: x[0])\n        top = [m for _, m in working[:4]]\n        print(\"\\nFastest working models — paste these into backend/.env:\")\n        print(f\"GEMINI_MODEL={top[0]}\")\n        print(f\"GEMINI_MODELS={','.join(top)}\")\n    else:\n        print(\"\\nNo models passed. Check your GEMINI_API_KEY, billing/quota, or network proxy.\")\n\n\nif __name__ == \"__main__\":\n    main()"
+    }
+  ],
+  "commands": [
+    {
+      "cwd": "backend",
+      "reason": "Check which Gemini models exist on your API key and measure their vision + JSON speed",
+      "command": "venv\\Scripts\\python.exe test_all.py"
+    }
+  ],
+  "requestedFiles": [],
+  "requestFullRepo": false
+}

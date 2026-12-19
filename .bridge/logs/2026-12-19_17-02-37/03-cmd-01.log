@@ -1,0 +1,8 @@
+Command   : python test_stealth.py
+CWD       : backend
+Reason    : Run Plan 01 + Plan 02 unit and live Patchright stealth, Shadow DOM, form semantics, multi-tab, and stuck-loop tests
+Status    : skipped
+Exit Code : null
+Timed Out : false
+Duration  : 0 ms
+------------------------------------------------------------

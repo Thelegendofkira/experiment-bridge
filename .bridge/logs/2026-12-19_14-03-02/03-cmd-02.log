@@ -1,0 +1,59 @@
+Command   : python test_stealth.py
+CWD       : backend
+Reason    : Run unit and live local-server Patchright stealth + zero-retry tests
+Status    : executed
+Exit Code : 1
+Timed Out : false
+Duration  : 4800 ms
+------------------------------------------------------------
+test_block_detector_matrix (__main__.StealthAndCircuitBreakerTests.test_block_detector_matrix) ... ok
+test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry) ... ERROR
+test_pause_controller_and_api_routes (__main__.StealthAndCircuitBreakerTests.test_pause_controller_and_api_routes) ... ok
+test_windows_profile_quarantine_and_guards (__main__.StealthAndCircuitBreakerTests.test_windows_profile_quarantine_and_guards) ... ok
+
+======================================================================
+ERROR: test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 357, in test_live_patchright_local_server_stealth_and_zero_retry
+    asyncio.run(run_e2e())
+    ~~~~~~~~~~~^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 196, in run
+    return runner.run(main)
+           ~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\runners.py", line 119, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\asyncio\base_events.py", line 726, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "C:\personal\NaviAgent\backend\test_stealth.py", line 295, in run_e2e
+    await page.goto(f"http://127.0.0.1:{port}/shop", wait_until="domcontentloaded")
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\async_api\_generated.py", line 18022, in goto
+    await self._impl_obj.goto(
+    ...<4 lines>...
+    )
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_page.py", line 543, in goto
+    return await self._main_frame.goto(**locals_to_params(locals()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_frame.py", line 138, in goto
+    await self._channel.send(
+        "goto", self._navigation_timeout, locals_to_params(locals())
+    )
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_connection.py", line 61, in send
+    return await self._connection.wrap_api_call(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+    )
+    ^
+  File "C:\Users\jmandadi\AppData\Local\Programs\Python\Python313\Lib\site-packages\patchright\_impl\_connection.py", line 568, in wrap_api_call
+    raise rewrite_error(error, f"{parsed_st['apiName']}: {error}") from None
+patchright._impl._errors.Error: Page.goto: Protocol error (Page.navigate): Cannot navigate to invalid URL
+Call log:
+  - navigating to "http://127.0.0.1:('127.0.0.1', 50226)/shop", waiting until "domcontentloaded"
+
+
+----------------------------------------------------------------------
+Ran 4 tests in 2.730s
+
+FAILED (errors=1)

@@ -1,6 +1,9 @@
-import asyncio, json, sys, uuid
+import asyncio
+import json
+import sys
+import uuid
 
-# Playwright needs this event loop on Windows
+# Playwright / Patchright needs ProactorEventLoop on Windows
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
@@ -9,7 +12,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from agent import run_agent
+from agent import (
+    MODEL,
+    THINKING_BUDGET,
+    PauseController,
+    get_local_llm_info,
+    get_profile_dir,
+    is_browser_busy,
+    reset_browser_profile,
+    run_agent,
+)
 
 app = FastAPI(title="NaviAgent API")
 app.add_middleware(
@@ -19,7 +31,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-TASKS = {}  # task_id -> {"queue", "stop", "confirms", "runner"}
+TASKS = {}  # task_id -> {"queue", "stop", "pause", "confirms", "runner"}
 
 
 class TaskIn(BaseModel):
@@ -31,8 +43,12 @@ class ConfirmIn(BaseModel):
     approved: bool
 
 
+class ResumeIn(BaseModel):
+    action: str = "resume"
+
+
 def translate(ev):
-    """Convert agent.py events into the API contract events."""
+    """Convert agent.py events into the SSE frontend contract."""
     t = ev.get("type")
     if t == "screenshot":
         return [{"type": "screenshot", "step": ev["step"], "image": ev["image"]}]
@@ -48,11 +64,19 @@ def translate(ev):
             "detail": detail or action,
             "status": "failed" if level == "error" else "success",
         }]
+    if t == "paused":
+        return [{
+            "type": "paused",
+            "step": ev.get("step"),
+            "reason": ev.get("reason", "Paused for human takeover."),
+            "auto_blocked": bool(ev.get("auto_blocked")),
+            "can_skip": bool(ev.get("can_skip")),
+            "url": ev.get("url", ""),
+        }]
+    if t == "resumed":
+        return [{"type": "resumed", "step": ev.get("step")}]
     if t == "done":
-        return [
-            {"type": "result", "data": ev.get("result", "")},
-            {"type": "done", "summary": str(ev.get("result", ""))},
-        ]
+        return [{"type": "done", "summary": str(ev.get("result", ""))}]
     if t == "stopped":
         return [{"type": "done", "summary": "Stopped by user."}]
     if t == "error":
@@ -79,26 +103,39 @@ async def run_task(task_id, text):
             s["confirms"].pop(cid, None)
 
     try:
-        await run_agent(text, emit, confirm, s["stop"])
+        await run_agent(text, emit, confirm, s["stop"], pause_ctrl=s["pause"])
     except Exception as e:
         await q.put({"type": "error", "message": f"Agent crashed: {e}"})
     finally:
-        await q.put(None)  # tells the stream to close
+        await q.put(None)
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "browser_busy": is_browser_busy(),
+        "profile_dir": get_profile_dir(),
+        "model": MODEL,
+        "recovery_thinking_budget": THINKING_BUDGET,
+        "local_backup": get_local_llm_info(),
+    }
 
 
 @app.post("/api/tasks")
 async def create_task(body: TaskIn):
     if not body.task.strip():
         raise HTTPException(400, "Task is empty")
+    if is_browser_busy():
+        raise HTTPException(
+            409,
+            "Another browser session is still active (running or in handoff). Stop or close it first.",
+        )
     task_id = uuid.uuid4().hex[:12]
     TASKS[task_id] = {
         "queue": asyncio.Queue(),
         "stop": asyncio.Event(),
+        "pause": PauseController(),
         "confirms": {},
         "runner": None,
     }
@@ -130,6 +167,32 @@ async def events(task_id: str):
     )
 
 
+@app.post("/api/tasks/{task_id}/pause")
+async def pause_task(task_id: str):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    reason = "Paused by you. Interact freely with the open Chrome window, then click Resume."
+    s["pause"].request_pause(reason)
+    if not s["pause"].waiting:
+        await s["queue"].put({
+            "type": "pause_pending",
+            "reason": "Pausing safely before the next browser action…",
+        })
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/resume")
+async def resume_task(task_id: str, body: ResumeIn):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    if body.action not in ("resume", "skip_site"):
+        raise HTTPException(400, "Invalid resume action")
+    s["pause"].resume(body.action)
+    return {"ok": True}
+
+
 @app.post("/api/tasks/{task_id}/confirm")
 async def confirm_task(task_id: str, body: ConfirmIn):
     s = TASKS.get(task_id)
@@ -148,7 +211,19 @@ async def stop_task(task_id: str):
     if not s:
         raise HTTPException(404, "Task not found")
     s["stop"].set()
-    for fut in s["confirms"].values():  # release any waiting confirmation
+    s["pause"].resume("stop")
+    for fut in s["confirms"].values():
         if not fut.done():
             fut.set_result(False)
     return {"ok": True}
+
+
+@app.post("/api/profile/reset")
+async def reset_profile():
+    try:
+        path = reset_browser_profile()
+        return {"ok": True, "profile_dir": path}
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"Could not reset profile: {e}")

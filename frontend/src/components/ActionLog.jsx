@@ -16,7 +16,7 @@ export default function ActionLog({ steps, selected, onSelect, hasShot, running 
       ) : (
         <ol className="timeline">
           {steps.map((s) => (
-            <li key={s.step}>
+            <li key={s.id ?? s.step}>
               <button
                 className={`step ${s.status} ${selected === s.step ? 'selected' : ''}`}
                 onClick={() => onSelect(s.step)}

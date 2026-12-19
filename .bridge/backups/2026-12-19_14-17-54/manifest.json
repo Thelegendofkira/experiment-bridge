@@ -1,0 +1,19 @@
+{
+  "runId": "2026-12-19_14-17-54",
+  "timestamp": "2026-12-19T08:47:58.358Z",
+  "summary": "Fold document.body.innerText into JS_EXTRACT in backend/agent.py to eliminate an extra CDP round-trip per step, and add exact MutationObserver logging in backend/test_stealth.py to pinpoint any DOM mutation.",
+  "entries": [
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    },
+    {
+      "path": "backend/test_stealth.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_stealth.py"
+    }
+  ]
+}

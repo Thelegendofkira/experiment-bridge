@@ -1,0 +1,31 @@
+{
+  "runId": "2026-12-19_18-08-09",
+  "timestamp": "2026-12-19T12:38:11.328Z",
+  "summary": "Remove gemini-helium and switch StuckDetector recovery fallback to thinking mode (GEMINI_THINKING_BUDGET=1024) on gemini-3.1-flash-lite across backend/.env.example, backend/agent.py, backend/server.py, and backend/test_stealth.py.",
+  "entries": [
+    {
+      "path": "backend/.env.example",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/.env.example"
+    },
+    {
+      "path": "backend/agent.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/agent.py"
+    },
+    {
+      "path": "backend/server.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/server.py"
+    },
+    {
+      "path": "backend/test_stealth.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_stealth.py"
+    }
+  ]
+}

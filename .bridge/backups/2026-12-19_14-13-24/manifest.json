@@ -1,0 +1,13 @@
+{
+  "runId": "2026-12-19_14-13-24",
+  "timestamp": "2026-12-19T08:43:26.613Z",
+  "summary": "Update backend/test_stealth.py to read test instrumentation flags via DOM dataset attributes instead of Main World window globals (respecting Patchright's isolated execution world) and re-run python test_stealth.py.",
+  "entries": [
+    {
+      "path": "backend/test_stealth.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_stealth.py"
+    }
+  ]
+}

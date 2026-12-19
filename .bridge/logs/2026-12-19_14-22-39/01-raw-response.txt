@@ -1,0 +1,74 @@
+<repo name="NaviAgent" id="f91ab76f" />
+
+<summary>
+Mark Plan 01 use cases, edge cases, verification tests, and Verified Live status as complete after passing test_stealth.py, npm run lint, and npm run build; update description.md current state.
+</summary>
+
+<file path="plans/01-stealth-and-human-control.md" action="patch">
+<<<<<<< SEARCH
+## Use Cases
+- [ ] UC-1: When a task runs, NaviAgent launches real installed Google Chrome (`channel="chrome"`, `headless=False`, `no_viewport=True`) via Patchright using an isolated persistent profile (`%LOCALAPPDATA%\NaviAgent\chrome-profile` on Windows, `~/.naviagent-chrome-profile` elsewhere) so session cookies and passed checks persist across runs without touching personal Chrome.
+- [ ] UC-2: On every step, NaviAgent discovers up to 120 visible, uncovered interactive elements (including custom `cursor: pointer` divs and ARIA options) and interacts via curved mouse paths, sequential keystrokes, and `1.5s–3.2s` randomized delays with **zero** `data-navi-id` DOM attribute mutations.
+- [ ] UC-3: If a site returns HTTP `429` or a WAF `403`/`503`, displays a visible Turnstile/reCAPTCHA/hCaptcha/DataDome/Arkose iframe, or renders a bot-check title/page, NaviAgent freezes **immediately with zero retries**, brings Chrome to the front, shows an amber Circuit Breaker banner in the React UI, and lets the user either solve the check and click **Resume Agent** or click **Skip Blocked Site** (when additional planned sites remain).
+- [ ] UC-4: At any moment during a running task, the user can click **Pause / Take Over** in the UI to safely pause the agent before its next browser action, interact manually with the Chrome window (log in, scroll, dismiss popups), and click **Resume Agent** to continue from a fresh screenshot.
+- [ ] UC-5: When no task is active, the user can click **Reset Profile** in the UI header to wipe and recreate the quarantined NaviAgent Chrome profile cleanly without affecting their personal browser.
+- [ ] UC-6: When `handoff` runs (e.g., reaching passenger details or payment on a flight task), NaviAgent keeps the isolated NaviAgent Chrome window open in the foreground (`OPEN_IN_DEFAULT_BROWSER=0` by default) so session cookies remain intact and flagged/checkout URLs never leak into the user's personal browser.
+
+## Edge Cases
+- [ ] EC-1: **Invisible reCAPTCHA v3 badge false-positive prevention** — Pages containing `size=invisible` reCAPTCHA iframes, tiny (`< 40x30`) tracking frames, or footer text like `"Protected by reCAPTCHA"` must NOT trip the circuit breaker.
+- [ ] EC-2: **Premature Resume while challenge is still on screen** — If the user clicks **Resume Agent** after an auto-block pause before finishing the CAPTCHA in Chrome, NaviAgent re-perceives the page first and, if still blocked, stays paused without calling Gemini or clicking anything.
+- [ ] EC-3: **Manual Pause clicked while Gemini is mid-request (2–5s latency)** — If the user clicks **Pause / Take Over** while `decide()` is awaiting Gemini, the agent must emit `pause_pending` immediately, withhold executing the stale action returned by `decide()`, pause cleanly, and re-perceive a fresh screenshot upon resume.
+- [ ] EC-4: **Concurrent browser launch & profile lock collision** — Starting a second task (`POST /api/tasks`) or calling `POST /api/profile/reset` while `BROWSER_LOCK` is held must return `HTTP 409 Conflict` rather than crashing Chrome's `SingletonLock` or creating parallel traffic from the user's IP.
+- [ ] EC-5: **Fail-closed real Chrome requirement & unsafe path deletion guard** — If real Google Chrome cannot launch when `BROWSER_CHANNEL=chrome`, fail closed with a clear error (do not silently fall back to bundled Chromium); `reset_browser_profile()` must raise `ValueError` if pointed at `/`, home root, repo root, `%LOCALAPPDATA%` root, or any path containing `Google\Chrome\User Data` or `Microsoft\Edge\User Data`.
+- [ ] EC-6: **Stop clicked while paused or awaiting confirmation** — `POST /api/tasks/{task_id}/stop` must release both `PauseController` futures and `confirm` futures immediately so the browser context closes cleanly without hanging tasks.
+
+## Verification Tests (Required Before Checking Off)
+- [ ] TEST-1: Run `python test_stealth.py` in `backend/` — all unit tests pass (block signal matrix, invisible v3 badge exclusion, Windows `%LOCALAPPDATA%` profile path & unsafe-delete guard, `BROWSER_LOCK` contention, `PauseController` resume/skip/stop transitions, post-resume re-verification, and FastAPI `/pause`, `/resume`, `/stop`, `/api/profile/reset`, and single-`done` SSE translation).
+- [ ] TEST-2: Run live local-server Patchright integration tests inside `python test_stealth.py` in `backend/` — launches real Chrome via Patchright against a local `127.0.0.1` test server and proves: (a) `navigator.webdriver === false`, (b) a page `MutationObserver` trap records **zero** DOM attribute/node mutations during `perceive()`, (c) > 75 elements + `cursor: pointer` divs are extracted while covered modal targets are excluded, (d) `human_type` dispatches sequential keystrokes with non-zero delays, and (e) hitting a local `/ratelimit` `429` route triggers an immediate `auto_blocked` pause with **exactly 1** HTTP request (zero retries).
+- [ ] TEST-3: Run `npm run lint` in `frontend/` — exits with code `0` and zero ESLint errors or warnings.
+- [ ] TEST-4: Run `npm run build` in `frontend/` — Vite production build succeeds cleanly.
+
+## Status
+- Verified Live: [ ]
+=======
+## Use Cases
+- [x] UC-1: When a task runs, NaviAgent launches real installed Google Chrome (`channel="chrome"`, `headless=False`, `no_viewport=True`) via Patchright using an isolated persistent profile (`%LOCALAPPDATA%\NaviAgent\chrome-profile` on Windows, `~/.naviagent-chrome-profile` elsewhere) so session cookies and passed checks persist across runs without touching personal Chrome.
+- [x] UC-2: On every step, NaviAgent discovers up to 120 visible, uncovered interactive elements (including custom `cursor: pointer` divs and ARIA options) and interacts via curved mouse paths, sequential keystrokes, and `1.5s–3.2s` randomized delays with **zero** `data-navi-id` DOM attribute mutations.
+- [x] UC-3: If a site returns HTTP `429` or a WAF `403`/`503`, displays a visible Turnstile/reCAPTCHA/hCaptcha/DataDome/Arkose iframe, or renders a bot-check title/page, NaviAgent freezes **immediately with zero retries**, brings Chrome to the front, shows an amber Circuit Breaker banner in the React UI, and lets the user either solve the check and click **Resume Agent** or click **Skip Blocked Site** (when additional planned sites remain).
+- [x] UC-4: At any moment during a running task, the user can click **Pause / Take Over** in the UI to safely pause the agent before its next browser action, interact manually with the Chrome window (log in, scroll, dismiss popups), and click **Resume Agent** to continue from a fresh screenshot.
+- [x] UC-5: When no task is active, the user can click **Reset Profile** in the UI header to wipe and recreate the quarantined NaviAgent Chrome profile cleanly without affecting their personal browser.
+- [x] UC-6: When `handoff` runs (e.g., reaching passenger details or payment on a flight task), NaviAgent keeps the isolated NaviAgent Chrome window open in the foreground (`OPEN_IN_DEFAULT_BROWSER=0` by default) so session cookies remain intact and flagged/checkout URLs never leak into the user's personal browser.
+
+## Edge Cases
+- [x] EC-1: **Invisible reCAPTCHA v3 badge false-positive prevention** — Pages containing `size=invisible` reCAPTCHA iframes, tiny (`< 40x30`) tracking frames, or footer text like `"Protected by reCAPTCHA"` must NOT trip the circuit breaker.
+- [x] EC-2: **Premature Resume while challenge is still on screen** — If the user clicks **Resume Agent** after an auto-block pause before finishing the CAPTCHA in Chrome, NaviAgent re-perceives the page first and, if still blocked, stays paused without calling Gemini or clicking anything.
+- [x] EC-3: **Manual Pause clicked while Gemini is mid-request (2–5s latency)** — If the user clicks **Pause / Take Over** while `decide()` is awaiting Gemini, the agent must emit `pause_pending` immediately, withhold executing the stale action returned by `decide()`, pause cleanly, and re-perceive a fresh screenshot upon resume.
+- [x] EC-4: **Concurrent browser launch & profile lock collision** — Starting a second task (`POST /api/tasks`) or calling `POST /api/profile/reset` while `BROWSER_LOCK` is held must return `HTTP 409 Conflict` rather than crashing Chrome's `SingletonLock` or creating parallel traffic from the user's IP.
+- [x] EC-5: **Fail-closed real Chrome requirement & unsafe path deletion guard** — If real Google Chrome cannot launch when `BROWSER_CHANNEL=chrome`, fail closed with a clear error (do not silently fall back to bundled Chromium); `reset_browser_profile()` must raise `ValueError` if pointed at `/`, home root, repo root, `%LOCALAPPDATA%` root, or any path containing `Google\Chrome\User Data` or `Microsoft\Edge\User Data`.
+- [x] EC-6: **Stop clicked while paused or awaiting confirmation** — `POST /api/tasks/{task_id}/stop` must release both `PauseController` futures and `confirm` futures immediately so the browser context closes cleanly without hanging tasks.
+
+## Verification Tests (Required Before Checking Off)
+- [x] TEST-1: Run `python test_stealth.py` in `backend/` — all unit tests pass (block signal matrix, invisible v3 badge exclusion, Windows `%LOCALAPPDATA%` profile path & unsafe-delete guard, `BROWSER_LOCK` contention, `PauseController` resume/skip/stop transitions, post-resume re-verification, and FastAPI `/pause`, `/resume`, `/stop`, `/api/profile/reset`, and single-`done` SSE translation).
+- [x] TEST-2: Run live local-server Patchright integration tests inside `python test_stealth.py` in `backend/` — launches real Chrome via Patchright against a local `127.0.0.1` test server and proves: (a) `navigator.webdriver === false`, (b) a page `MutationObserver` trap records **zero** DOM attribute/node mutations during `perceive()`, (c) > 75 elements + `cursor: pointer` divs are extracted while covered modal targets are excluded, (d) `human_type` dispatches sequential keystrokes with non-zero delays, and (e) hitting a local `/ratelimit` `429` route triggers an immediate `auto_blocked` pause with **exactly 1** HTTP request (zero retries).
+- [x] TEST-3: Run `npm run lint` in `frontend/` — exits with code `0` and zero ESLint errors or warnings.
+- [x] TEST-4: Run `npm run build` in `frontend/` — Vite production build succeeds cleanly.
+
+## Status
+- Verified Live: [x]
+>>>>>>> REPLACE
+</file>
+
+<file path="description.md" action="patch">
+<<<<<<< SEARCH
+## 5. Current State & Living Roadmap
+- **Baseline (Pre-Plan 01):** Stock `playwright` with ephemeral contexts, `data-navi-id` DOM mutations (60-element cap), instant `.fill()` typing, regex-only `body.innerText` warning, duplicate `done` output in `server.py`, overwritten same-step logs in `useTask.js`, and no Pause/Resume or quarantined profile reset.
+- **Active Milestone — Plan 01 (`plans/01-stealth-and-human-control.md`):** Patchright + fail-closed Windows/cross-platform real Google Chrome persistent quarantined profile, zero-DOM-mutation human input physics, Zero-Retry Circuit Breaker, manual/auto Pause & Resume UI, profile reset, and offline end-to-end automated verification suite.
+- **Future Milestones:** To be scoped after Plan 01 is verified live.
+=======
+## 5. Current State & Living Roadmap
+- **Completed — Plan 01 (`plans/01-stealth-and-human-control.md`):** Verified live on Windows. Patchright + fail-closed real Google Chrome persistent quarantined profile (`%LOCALAPPDATA%\NaviAgent\chrome-profile`), zero-DOM-mutation perception & `caret="initial"` screenshots, Bezier human mouse/typing/scroll physics, multi-signal Zero-Retry Circuit Breaker, manual/auto Pause & Resume UI, 1-click Reset Profile, and passing unit + live local-server Patchright verification suite (`test_stealth.py`, `npm run lint`, `npm run build`).
+- **Next Milestone (Plan 02):** Ready to be scoped.
+>>>>>>> REPLACE
+</file>
+
+<patch_complete />

@@ -1,0 +1,17 @@
+Command   : python test_stealth.py
+CWD       : backend
+Reason    : Verify zero DOM mutations and all unit + live Patchright stealth tests pass
+Status    : executed
+Exit Code : 0
+Timed Out : false
+Duration  : 10912 ms
+------------------------------------------------------------
+test_block_detector_matrix (__main__.StealthAndCircuitBreakerTests.test_block_detector_matrix) ... ok
+test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry) ... ok
+test_pause_controller_and_api_routes (__main__.StealthAndCircuitBreakerTests.test_pause_controller_and_api_routes) ... ok
+test_windows_profile_quarantine_and_guards (__main__.StealthAndCircuitBreakerTests.test_windows_profile_quarantine_and_guards) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 9.403s
+
+OK

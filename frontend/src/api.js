@@ -23,13 +23,29 @@ async function request(path, options = {}) {
 }
 
 export const getHealth = () => request('/health');
+
 export const createTask = (task) =>
   request('/api/tasks', { method: 'POST', body: JSON.stringify({ task }) });
+
+export const pauseTask = (taskId) =>
+  request(`/api/tasks/${taskId}/pause`, { method: 'POST' });
+
+export const resumeTask = (taskId, action = 'resume') =>
+  request(`/api/tasks/${taskId}/resume`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+
 export const confirmAction = (taskId, confirm_id, approved) =>
   request(`/api/tasks/${taskId}/confirm`, {
     method: 'POST',
     body: JSON.stringify({ confirm_id, approved }),
   });
+
 export const stopTask = (taskId) =>
   request(`/api/tasks/${taskId}/stop`, { method: 'POST' });
+
+export const resetProfile = () =>
+  request('/api/profile/reset', { method: 'POST' });
+
 export const eventsUrl = (taskId) => `${BASE}/api/tasks/${taskId}/events`;

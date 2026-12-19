@@ -1,0 +1,2488 @@
+<repo name="NaviAgent" id="f91ab76f" />
+
+<summary>
+Create Plan 02 (plans/02-speed-multitab-and-recovery.md) and update full backend files to add JPEG perception, double-sleep removal, batch save with notes & snapshot caching, close_tab/go_back, Open Shadow DOM + Gmail form semantics (label vs val + empty contenteditable), cycle-aware StuckDetector escalation (gemini-3.1-flash-lite -> gemini-helium), and Local Qwen 14B backup with auto-tag discovery.
+</summary>
+
+<file path="plans/02-speed-multitab-and-recovery.md" action="create">
+# Plan 02: Low-Latency Loop, Multi-Tab Navigation, Form Semantics & 3-Tier Model Recovery
+
+## Goal
+Cut per-step latency by ~50–65% without compromising anti-bot stealth, unlock multi-tab and Web Component workflows (`close_tab`, `go_back`, Open Shadow DOM, batch `save` with `notes`), fix rich-form blind spots exposed on Gmail (`contenteditable` body + separate `label` vs `val` reporting + `@domain` ignore in `plan_sites`), and implement a zero-bloat 3-tier model router: `gemini-3.1-flash-lite` for fast steps, automatic Python `StuckDetector` escalation (`A->A` and `A->B->A->B` cycles) to `gemini-helium`, and automatic fallback to local **Qwen 14B** (`Ollama` / OpenAI-compatible endpoint) when cloud Gemini errors or hits quota.
+
+## Use Cases
+- [ ] UC-1: **Fast JPEG Perception & Zero Double-Sleep** — `perceive()` captures compressed JPEG screenshots (`type="jpeg", quality=65, caret="initial"`) with zero DOM mutations and eliminates the redundant `900–1400ms` pre-snapshot sleep, while `act()` uses action-aware pacing (`goto`/navigating `click` vs fast `scroll`/`close_tab`/`go_back`).
+- [ ] UC-2: **Batch `save` with `notes` & Cached Perception** — The agent can save multiple items in one turn (`{"action": "save", "items": [...]}` or single-item `save`) including an optional `notes` field (ratings, taxes, cancellation, delivery), and non-mutating turns (`save`, `extract`, `ask_human`) reuse the current perception snapshot instead of re-screenshotting an unchanged page.
+- [ ] UC-3: **Multi-Tab & History Escape (`close_tab`, `go_back`)** — When a site opens detail listings in new tabs or navigates into a product page, the agent can execute `close_tab` or `go_back` to return cleanly to search results.
+- [ ] UC-4: **Rich Form & Open Shadow DOM Visibility** — `JS_EXTRACT` pierces open `shadowRoot` trees without mutating the DOM, preserves empty `[contenteditable="true"]` / `[role="textbox"]` editors (e.g., Gmail message body), and reports field `label` separately from current `val` so the model never confuses a populated Subject field with an empty Recipients field; `"send"` clicks require human confirmation and `@domain` email addresses in prompts are not misclassified as websites to visit.
+- [ ] UC-5: **Cycle-Aware Stuck-Loop Escalation (`FAST` -> `SMART`)** — Routine steps run on `GEMINI_FAST_MODEL` (`gemini-3.1-flash-lite`) with zero prompt bloat; if `act()` errors, repeats `A -> A`, or alternates in a 2-step cycle (`A -> B -> A -> B`, e.g., `Click Send -> Click OK -> Click Send -> Click OK`), Python injects a targeted loop-break warning and escalates the next 2 turns to `GEMINI_SMART_MODEL` (`gemini-helium`) before returning to fast mode.
+- [ ] UC-6: **Local Qwen 14B Backup (`LOCAL_LLM_URL`)** — If all configured cloud Gemini models fail (e.g., HTTP `429` quota exhaustion or network error) or `GEMINI_API_KEY=local`, `decide()` automatically falls back to the user's local Qwen 14B instance (supporting both Ollama `/api/chat` with `/api/tags` auto-discovery and OpenAI-compatible `/v1/chat/completions`), strips `<think>` blocks, and continues the task seamlessly.
+
+## Edge Cases
+- [ ] EC-1: **2-step alternating dialog loops (`A -> B -> A -> B`)** — Alternating between clicking an action button (`Send`) and dismissing an error modal (`OK`) must be caught by `StuckDetector` even though consecutive actions differ.
+- [ ] EC-2: **Empty `[contenteditable="true"]` & filled `<input>` label loss** — Typing into `<input aria-label="Subject">` must NOT hide its `"Subject"` label in `INTERACTIVE ELEMENTS`, and an empty `<div contenteditable="true" aria-label="Message Body">` must NOT be filtered out.
+- [ ] EC-3: **`close_tab` on the last remaining tab** — Calling `close_tab` when only 1 browser tab is open must not close the browser context; it safely falls back to `go_back()` while keeping the session alive.
+- [ ] EC-4: **Local Qwen tag mismatch & `<think>` output** — If `LOCAL_LLM_MODEL` (`qwen2.5:14b`) differs slightly from the installed Ollama tag (e.g., `qwen3:14b` or `qwen2.5:14b-instruct`), the backup client queries `/api/tags` once to pick the installed `qwen` model and strips `<think>...</think>` wrappers before parsing JSON.
+- [ ] EC-5: **Cache invalidation on Pause / Take Over** — If `save` caches a perception snapshot and the user clicks **Pause / Take Over**, resuming must invalidate `cached_snapshot` and capture a fresh screenshot of the user's manual changes.
+
+## Verification Tests (Required Before Checking Off)
+- [ ] TEST-1: Run `python test_stealth.py` in `backend/` — all Plan 01 + Plan 02 unit and live Patchright Chrome tests pass (zero DOM mutation with JPEG `caret="initial"`, Open Shadow DOM extraction, Gmail-style `label` + `val` + empty `contenteditable` extraction, input replacement without concatenation, batch `save` with `notes`, `close_tab`, `StuckDetector` `A->A` + `A->B->A->B` escalation, and mock Ollama Qwen 14B auto-discovery + `<think>` stripping fallback).
+- [ ] TEST-2: Run `npm run lint` and `npm run build` in `frontend/` — exits with code `0`.
+
+## Status
+- Verified Live: [ ]
+</file>
+
+<file path="description.md" action="patch">
+<<<<<<< SEARCH
+- **Next Milestone (Plan 02):** Ready to be scoped.
+=======
+- **Active Milestone — Plan 02 (`plans/02-speed-multitab-and-recovery.md`):** JPEG perception compression, double-sleep removal, batch `save` with `notes` & snapshot caching, `close_tab`/`go_back`, Open Shadow DOM + rich form (`label`/`val` + `contenteditable`) extraction, cycle-aware Python stuck-loop escalation (`gemini-3.1-flash-lite` -> `gemini-helium`), and Local Qwen 14B backup.
+>>>>>>> REPLACE
+</file>
+
+<file path="backend/.env.example" action="update">
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_FAST_MODEL=gemini-3.1-flash-lite
+GEMINI_SMART_MODEL=gemini-helium
+GEMINI_MODEL=gemini-3.1-flash-lite
+GEMINI_MODELS=gemini-3.1-flash-lite,gemini-helium,gemini-3.5-flash-lite
+LOCAL_LLM_ENABLED=1
+LOCAL_LLM_URL=http://127.0.0.1:11434
+LOCAL_LLM_MODEL=qwen2.5:14b
+BROWSER_CHANNEL=chrome
+BROWSER_PROFILE_DIR=
+OPEN_IN_DEFAULT_BROWSER=0
+</file>
+
+<file path="backend/agent.py" action="update">
+import asyncio
+import base64
+import json
+import ntpath
+import os
+import random
+import re
+import shutil
+import sys
+import time
+import webbrowser
+from datetime import date
+from urllib import error as urlerror
+from urllib import request as urlrequest
+from urllib.parse import quote, urlparse
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv():
+        return False
+
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:
+    genai = None
+    types = None
+
+try:
+    from patchright.async_api import async_playwright
+    HAS_PATCHRIGHT = True
+except ImportError:
+    async_playwright = None
+    HAS_PATCHRIGHT = False
+
+load_dotenv()
+
+FAST_MODEL = (os.getenv("GEMINI_FAST_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.1-flash-lite").strip()
+SMART_MODEL = (os.getenv("GEMINI_SMART_MODEL") or "gemini-helium").strip()
+MODEL = FAST_MODEL
+MODELS = [
+    m.strip()
+    for m in os.getenv("GEMINI_MODELS", f"{FAST_MODEL},{SMART_MODEL},gemini-3.5-flash-lite").split(",")
+    if m.strip()
+]
+
+_GENAI_CLIENT = None
+_DISCOVERED_LOCAL_MODEL = None
+BROWSER_LOCK = asyncio.Lock()
+
+# Words that make us ask the human before clicking (includes 'send' for emails/messages)
+SENSITIVE = re.compile(r"\b(submit|pay|buy|purchase|order|confirm|delete|checkout|book|send)\b", re.I)
+
+# Scoped challenge phrases on a page that indicate an active anti-bot block or CAPTCHA
+BLOCKED_TEXT_RE = re.compile(
+    r"enter the characters you see"
+    r"|verify you are (a )?human"
+    r"|unusual traffic from your computer"
+    r"|automated access to this"
+    r"|press and hold to confirm"
+    r"|complete the security check"
+    r"|access to this page has been denied"
+    r"|sorry, you have been blocked"
+    r"|checking if the site connection is secure"
+    r"|enable javascript and cookies to continue",
+    re.I,
+)
+
+BLOCKED_TITLE_RE = re.compile(
+    r"^just a moment"
+    r"|attention required"
+    r"|access denied"
+    r"|pardon our interruption"
+    r"|robot or human"
+    r"|security check"
+    r"|verify you are human"
+    r"|ddos-guard",
+    re.I,
+)
+
+CHALLENGE_IFRAME_RE = re.compile(
+    r"challenges\.cloudflare\.com"
+    r"|turnstile"
+    r"|captcha-delivery\.com"
+    r"|datadome"
+    r"|arkoselabs\.com"
+    r"|funcaptcha"
+    r"|hcaptcha\.com"
+    r"|px-captcha"
+    r"|perimeterx"
+    r"|recaptcha/(api2|enterprise)/bframe",
+    re.I,
+)
+
+CHECKBOX_CAPTCHA_IFRAME_RE = re.compile(
+    r"recaptcha/(api2|enterprise)/anchor|hcaptcha\.com",
+    re.I,
+)
+
+WAF_SERVER_RE = re.compile(
+    r"cloudflare|akamai|cloudfront|datadome|imperva|incapsula|perimeterx",
+    re.I,
+)
+
+# Fields the agent must never type into (it has no passwords, cards or OTPs)
+PRIVATE_FIELD = re.compile(r"password|card|cvv|cvc|otp|expiry|\bpin\b|upi", re.I)
+
+# Site names the user may type in a prompt -> where the agent should start
+KNOWN_SITES = {
+    "gmail": "https://mail.google.com",
+    "amazon": "https://www.amazon.in",
+    "flipkart": "https://www.flipkart.com",
+    "myntra": "https://www.myntra.com",
+    "ajio": "https://www.ajio.com",
+    "nykaa": "https://www.nykaa.com",
+    "airbnb": "https://www.airbnb.co.in",
+    "makemytrip": "https://www.makemytrip.com",
+    "goibibo": "https://www.goibibo.com",
+    "cleartrip": "https://www.cleartrip.com",
+    "google flights": "https://www.google.com/travel/flights",
+}
+DEFAULT_START = "https://duckduckgo.com"
+
+# Flight requests
+FLIGHT_WORDS = re.compile(r"\bflights?\b|\bairfare\b|\bairlines?\b|\bair ticket", re.I)
+
+
+def get_local_llm_info():
+    return {
+        "enabled": os.getenv("LOCAL_LLM_ENABLED", "1").strip() == "1",
+        "url": os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:11434").strip(),
+        "model": os.getenv("LOCAL_LLM_MODEL", "qwen2.5:14b").strip(),
+    }
+
+
+def get_genai_client():
+    global _GENAI_CLIENT
+    if genai is None:
+        raise RuntimeError("google-genai is not installed. Run: pip install -r requirements.txt")
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key.lower() == "local":
+        raise RuntimeError("GEMINI_API_KEY is missing or set to 'local'")
+    if _GENAI_CLIENT is None:
+        _GENAI_CLIENT = genai.Client(api_key=api_key)
+    return _GENAI_CLIENT
+
+
+def extract_json_object(raw_text):
+    """Parse JSON action reliably even if wrapped in <think>...</think> or markdown fences."""
+    txt = str(raw_text or "").strip()
+    txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S | re.I).strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I).strip()
+    try:
+        data = json.loads(txt)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", txt, flags=re.S)
+        if not m:
+            raise
+        data = json.loads(m.group(0))
+    return data[0] if isinstance(data, list) else data
+
+
+def _http_json(url, payload=None, timeout=30):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urlrequest.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+    with urlrequest.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _discover_ollama_qwen_tag(base_url, fallback_model):
+    """Query Ollama /api/tags to find the exact installed Qwen 14B tag if default 404s."""
+    global _DISCOVERED_LOCAL_MODEL
+    if _DISCOVERED_LOCAL_MODEL:
+        return _DISCOVERED_LOCAL_MODEL
+    try:
+        tags_resp = _http_json(f"{base_url.rstrip('/')}/api/tags", payload=None, timeout=5)
+        names = [str(m.get("name", "")) for m in tags_resp.get("models", []) if m.get("name")]
+        for candidate in names:
+            low = candidate.lower()
+            if "qwen" in low and "14" in low:
+                _DISCOVERED_LOCAL_MODEL = candidate
+                return candidate
+        for candidate in names:
+            if "qwen" in candidate.lower():
+                _DISCOVERED_LOCAL_MODEL = candidate
+                return candidate
+        if names:
+            _DISCOVERED_LOCAL_MODEL = names[0]
+            return names[0]
+    except Exception:
+        pass
+    return fallback_model
+
+
+def _call_local_qwen_sync(system_text, user_prompt):
+    info = get_local_llm_info()
+    base_url = info["url"].rstrip("/")
+    model_name = info["model"] or "qwen2.5:14b"
+
+    # OpenAI-compatible server (LM Studio, vLLM, llama.cpp, or Ollama /v1)
+    if "/v1" in base_url or base_url.endswith("/chat/completions"):
+        endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+        body = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.1,
+            "max_tokens": 380,
+            "response_format": {"type": "json_object"},
+        }
+        res = _http_json(endpoint, payload=body, timeout=35)
+        content = res["choices"][0]["message"]["content"]
+        return extract_json_object(content), model_name
+
+    # Native Ollama (/api/chat) with automatic /api/tags fallback if tag differs
+    endpoint = f"{base_url}/api/chat"
+
+    def build_ollama_payload(m_name):
+        return {
+            "model": m_name,
+            "messages": [
+                {"role": "system", "content": system_text},
+                {"role": "user", "content": user_prompt},
+            ],
+            "format": "json",
+            "stream": False,
+            "options": {"temperature": 0.1, "num_predict": 450},
+        }
+
+    try:
+        res = _http_json(endpoint, payload=build_ollama_payload(model_name), timeout=35)
+        used_model = model_name
+    except urlerror.HTTPError as he:
+        if he.code != 404:
+            raise
+        discovered = _discover_ollama_qwen_tag(base_url, model_name)
+        res = _http_json(endpoint, payload=build_ollama_payload(discovered), timeout=35)
+        used_model = discovered
+
+    content = (res.get("message") or {}).get("content", "")
+    return extract_json_object(content), used_model
+
+
+async def call_local_qwen_fallback(system_text, user_prompt):
+    return await asyncio.to_thread(_call_local_qwen_sync, system_text, user_prompt)
+
+
+def default_profile_dir_for_platform(platform_name=None, env=None):
+    """Return Windows-first %LOCALAPPDATA%\\NaviAgent\\chrome-profile or ~/.naviagent-chrome-profile."""
+    cfg = env if env is not None else os.environ
+    plat = platform_name or sys.platform
+    override = str(cfg.get("BROWSER_PROFILE_DIR", "") or "").strip()
+    if override:
+        expanded = os.path.expanduser(os.path.expandvars(override))
+        if plat == "win32" and sys.platform != "win32":
+            return ntpath.normpath(expanded)
+        return os.path.abspath(expanded)
+
+    if plat == "win32" and cfg.get("LOCALAPPDATA"):
+        if sys.platform == "win32":
+            return os.path.abspath(os.path.join(cfg["LOCALAPPDATA"], "NaviAgent", "chrome-profile"))
+        return ntpath.normpath(ntpath.join(cfg["LOCALAPPDATA"], "NaviAgent", "chrome-profile"))
+
+    return os.path.abspath(os.path.expanduser("~/.naviagent-chrome-profile"))
+
+
+def get_profile_dir():
+    return default_profile_dir_for_platform()
+
+
+def validate_safe_profile_dir(target):
+    """Ensure profile reset can never delete root, home, repo, or personal browser User Data."""
+    if not target or not str(target).strip():
+        raise ValueError("Refusing to delete empty profile path.")
+
+    raw_str = str(target).strip()
+    raw_low = raw_str.lower().replace("\\", "/")
+    if "google/chrome/user data" in raw_low or "microsoft/edge/user data" in raw_low:
+        raise ValueError(f"Refusing to touch personal browser User Data directory: {raw_str}")
+
+    expanded = os.path.expanduser(os.path.expandvars(raw_str))
+    norm = os.path.abspath(expanded)
+    low = norm.lower().replace("\\", "/")
+
+    if "google/chrome/user data" in low or "microsoft/edge/user data" in low:
+        raise ValueError(f"Refusing to touch personal browser User Data directory: {norm}")
+
+    forbidden = {
+        "/",
+        os.path.abspath("."),
+        os.path.abspath(os.path.expanduser("~")),
+    }
+    local_app_data = os.getenv("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        forbidden.add(os.path.abspath(local_app_data))
+
+    if len(norm) < 15 or norm in forbidden:
+        raise ValueError(f"Refusing to delete unsafe profile path: {norm}")
+
+    base = os.path.basename(low)
+    if "profile" not in base and "naviagent" not in low:
+        raise ValueError(f"Refusing to delete non-NaviAgent directory: {norm}")
+
+    return norm
+
+
+def is_browser_busy():
+    return BROWSER_LOCK.locked()
+
+
+def reset_browser_profile(profile_dir=None):
+    """Wipe the quarantined NaviAgent Chrome profile when no browser session is active."""
+    if BROWSER_LOCK.locked():
+        raise RuntimeError("Cannot reset browser profile while a task is active.")
+    target = validate_safe_profile_dir(profile_dir or get_profile_dir())
+    if os.path.exists(target):
+        shutil.rmtree(target)
+    os.makedirs(target, exist_ok=True)
+    return target
+
+
+class PauseController:
+    """Coordinates manual Pause/Takeover and automatic Zero-Retry Circuit Breaker pauses."""
+
+    def __init__(self):
+        self.manual_pause = False
+        self.waiting = False
+        self.reason = ""
+        self.auto_blocked = False
+        self._resume_fut = None
+
+    def request_pause(self, reason="Paused by you. Interact freely with the Chrome window, then click Resume."):
+        self.manual_pause = True
+        self.reason = reason
+        self.auto_blocked = False
+
+    def resume(self, decision="resume"):
+        self.manual_pause = False
+        if self._resume_fut and not self._resume_fut.done():
+            self._resume_fut.set_result(decision)
+
+    async def wait_for_resume(self, emit, step, reason, auto_blocked=False, can_skip=False, url=""):
+        self.waiting = True
+        self.reason = reason
+        self.auto_blocked = auto_blocked
+        loop = asyncio.get_running_loop()
+        self._resume_fut = loop.create_future()
+        await emit({
+            "type": "paused",
+            "step": step,
+            "reason": reason,
+            "auto_blocked": auto_blocked,
+            "can_skip": can_skip,
+            "url": url,
+        })
+        try:
+            decision = await self._resume_fut
+            return decision
+        finally:
+            self._resume_fut = None
+            self.waiting = False
+            self.manual_pause = False
+            self.auto_blocked = False
+            await emit({"type": "resumed", "step": step})
+
+
+class StuckDetector:
+    """Zero-latency Python detector for A->A repeats, A->B->A->B modal cycles, and action errors."""
+
+    def __init__(self):
+        self.sigs = []
+        self.smart_turns_left = 0
+        self.warning = ""
+
+    def record_action(self, action_obj, elements, url):
+        act_type = str(action_obj.get("action", ""))
+        if act_type in ("save", "extract", "ask_human", "done", "handoff"):
+            self.warning = ""
+            return False
+
+        el_id = action_obj.get("id")
+        target_key = ""
+        if el_id is not None:
+            el = next((e for e in elements if e["id"] == el_id), None)
+            if el:
+                target_key = f'{el.get("tag")}:{el.get("label") or el.get("text", "")[:30]}'
+            else:
+                target_key = f"id:{el_id}"
+        elif act_type == "goto":
+            target_key = str(action_obj.get("url", ""))
+        elif act_type in ("scroll", "scroll_up"):
+            target_key = str(action_obj.get("direction", "down"))
+        elif act_type == "press":
+            target_key = str(action_obj.get("key", ""))
+
+        sig = (act_type, target_key, host_of(url))
+        self.sigs.append(sig)
+        if len(self.sigs) > 8:
+            self.sigs.pop(0)
+
+        # 1. Immediate repeat (A -> A), excluding intentional scrolling
+        if act_type not in ("scroll", "scroll_up") and len(self.sigs) >= 2 and self.sigs[-1] == self.sigs[-2]:
+            self.smart_turns_left = 2
+            self.warning = (
+                f"LOOP DETECTED: You repeated {act_type} on '{target_key}' with no progress. "
+                "Inspect field labels vs val carefully (an input may be empty or unselected) and try a different element."
+            )
+            return True
+
+        # 2. Alternating 2-step cycle (A -> B -> A -> B, e.g. Click Send -> Click OK -> Click Send -> Click OK)
+        if len(self.sigs) >= 4 and self.sigs[-4:-2] == self.sigs[-2:]:
+            self.smart_turns_left = 2
+            a_lbl = f"{self.sigs[-2][0]}({self.sigs[-2]})"
+            b_lbl = f"{self.sigs[-1][0]}({self.sigs[-1]})"
+            self.warning = (
+                f"CYCLE DETECTED: You are alternating between {a_lbl} and {b_lbl}. "
+                "Stop clicking submit/send! Check which required field (like To/Recipients or Body) is empty or uncommitted."
+            )
+            return True
+
+        self.warning = ""
+        return False
+
+    def record_error(self, err_msg):
+        self.smart_turns_left = 2
+        self.warning = f"PREVIOUS ACTION ERROR: {str(err_msg)[:90]}. Pick a different visible element or approach."
+
+    def consume_model_choice(self, fast_model, smart_model):
+        if self.smart_turns_left > 0 and smart_model:
+            self.smart_turns_left -= 1
+            return smart_model, True
+        return fast_model, False
+
+
+def is_flight_task(task):
+    return bool(FLIGHT_WORDS.search(task))
+
+
+def flights_url(task):
+    q = task if re.search(r"round|return", task, re.I) else task + " one way"
+    return "https://www.google.com/travel/flights?q=" + quote(q)
+
+
+def host_of(url):
+    return urlparse(url).netloc.lower().replace("www.", "")
+
+
+def plan_sites(task):
+    """Find every website named in the prompt, in the order the user wrote them.
+    Ignores email domains (like @gmail.com). Falls back to DuckDuckGo if none are named."""
+    found = []
+    for m in re.finditer(r"https?://[^\s\"']+", task):
+        found.append((m.start(), m.group(0)))
+    for m in re.finditer(r"(?<![@\w.-])\b((?:[a-z0-9-]+\.)+(?:com|in|co\.in|org|net))\b", task.lower()):
+        found.append((m.start(), "https://" + m.group(1)))
+    hosts_so_far = " ".join(host_of(u) for _, u in found)
+    low = task.lower()
+    for name, url in KNOWN_SITES.items():
+        i = low.find(name)
+        if i != -1 and name.replace(" ", "") not in hosts_so_far:
+            if name == "gmail" and not re.search(r"(?<!@)\bgmail\b", low):
+                continue
+            found.append((i, url))
+    found.sort(key=lambda x: x[0])
+    plan, seen = [], set()
+    for _, url in found:
+        h = host_of(url)
+        if h and h not in seen:
+            seen.add(h)
+            plan.append((h, url))
+    if not plan and is_flight_task(task):
+        return [("google.com", flights_url(task))]
+    return plan or [(host_of(DEFAULT_START), DEFAULT_START)]
+
+
+def pick_start_url(task):
+    _host, url = plan_sites(task)[0]
+    return url
+
+
+def parse_price(s):
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", str(s))
+    return float(m.group().replace(",", "")) if m else None
+
+
+def format_saved_item(s):
+    base = f'{s["site"]} | {s["product"]} | {s["price"]}'
+    if s.get("notes"):
+        base += f' ({s["notes"]})'
+    base += f' | {s["link"]}'
+    return base
+
+
+def normalize_saved_items(action_obj, default_site, default_url):
+    """Accept either batch {'items': [...]} or single-item save fields."""
+    raw_items = action_obj.get("items")
+    if isinstance(raw_items, list) and raw_items:
+        source = [x for x in raw_items if isinstance(x, dict)]
+    else:
+        source = [action_obj]
+
+    normalized = []
+    for entry in source:
+        normalized.append({
+            "site": str(entry.get("site") or action_obj.get("site") or default_site),
+            "product": str(entry.get("product", "unknown")),
+            "price": str(entry.get("price", "unknown")),
+            "notes": str(entry.get("notes", "") or "").strip(),
+            "link": str(entry.get("link") or default_url),
+        })
+    return normalized
+
+
+def build_comparison(saved):
+    """Sort saved items by price (lowest first). Returns (table_text, cheapest_item_or_None)."""
+    priced = [(parse_price(s["price"]), s) for s in saved]
+    priced = [(p, s) for p, s in priced if p is not None]
+    if not priced:
+        return "", None
+    priced.sort(key=lambda x: x[0])
+    lines = ["Comparison (lowest price first):"]
+    for i, (_, s) in enumerate(priced, 1):
+        lines.append(f"{i}. {format_saved_item(s)}")
+    _cheapest_price, cheapest_item = priced[0]
+    return "\n".join(lines), cheapest_item
+
+
+def detect_block_from_signals(url, title, body_text, visible_iframes, nav_status=None, nav_headers=None):
+    """Pure detector for CAPTCHA, WAF, or rate-limit blocks without false-positiving on invisible badges."""
+    headers = {str(k).lower(): str(v) for k, v in (nav_headers or {}).items()}
+    title_str = (title or "").strip()
+    body_head = (body_text or "").strip()[:1800]
+
+    if nav_status == 429:
+        return "HTTP 429 rate limit detected. Agent froze immediately with zero retries to protect your IP."
+
+    if nav_status in (403, 503):
+        cf_mitigated = "challenge" in headers.get("cf-mitigated", "").lower()
+        waf_srv = bool(WAF_SERVER_RE.search(headers.get("server", "") + " " + headers.get("via", "")))
+        if cf_mitigated or waf_srv or len(body_head) < 400 or BLOCKED_TITLE_RE.search(title_str):
+            return f"HTTP {nav_status} security challenge detected. Paused with zero retries so you can verify safely."
+
+    if BLOCKED_TITLE_RE.search(title_str):
+        return f'Security check page ("{title_str[:50]}") detected. Complete verification in Chrome, then click Resume.'
+
+    for frame in visible_iframes or []:
+        src = frame.get("src") or ""
+        w = frame.get("w") or 0
+        h = frame.get("h") or 0
+        if w < 40 or h < 30:
+            continue
+        if "size=invisible" in src.lower():
+            continue
+        if CHALLENGE_IFRAME_RE.search(src):
+            return "Active CAPTCHA / security challenge widget detected. Solve it in the open Chrome window, then click Resume."
+        if CHECKBOX_CAPTCHA_IFRAME_RE.search(src) and (
+            len(body_head) < 700 or re.search(r"verify|human|security|captcha", body_head, re.I)
+        ):
+            return "CAPTCHA checkbox detected on this page. Complete it in the open Chrome window, then click Resume."
+
+    if BLOCKED_TEXT_RE.search(body_head):
+        return "Anti-bot or human-verification prompt detected. Complete it in the open Chrome window, then click Resume."
+
+    return None
+
+
+SYSTEM = """You are NaviAgent, an AI controlling a browser to complete the user's task.
+Reply with ONE JSON object only:
+{"thought": "...", "action": "goto", "url": "https://..."}
+{"thought": "...", "action": "click", "id": 12}
+{"thought": "...", "action": "type", "id": 5, "text": "hello", "enter": true}
+{"thought": "...", "action": "scroll", "direction": "down"}
+{"thought": "...", "action": "press", "key": "Enter"}
+{"thought": "...", "action": "go_back"}
+{"thought": "...", "action": "close_tab"}
+{"thought": "...", "action": "save", "items": [{"site": "amazon.in", "product": "...", "price": "Rs 499", "notes": "4.5*, free delivery", "link": "https://..."}]}
+{"thought": "...", "action": "extract", "data": "..."}
+{"thought": "...", "action": "ask_human", "question": "..."}
+{"thought": "...", "action": "wait"}
+{"thought": "...", "action": "handoff", "message": "..."}
+{"thought": "...", "action": "done", "result": "..."}
+
+Rules:
+- Pick element ids strictly from INTERACTIVE ELEMENTS. Read label="..." vs val="..." carefully.
+- Set "enter": true when typing into search boxes OR email recipient/tag chip fields (like Gmail To/Recipients) so the chip commits.
+- Never type Recipient, Subject, and Body into the same box: click/type into each distinct field id separately.
+- Batch save all items from a results page in ONE "save" call using "items": [...]. Put ratings/taxes/cancellation in "notes".
+- Use "close_tab" after inspecting a detail tab, or "go_back" to return to results.
+- Visit every site in PLAN in order before "done" unless skipped by user.
+- Never enter passwords, cards, or OTPs—use "handoff" when login or payment is required. Never repeat a failed click."""
+
+FLIGHT_RULES = """
+FLIGHT TASKS (extra rules):
+- Convert relative dates using TODAY. Default to ONE-WAY unless round trip was requested.
+- Use "wait" on Loading/redirect screens (up to 3 times).
+- Save the 3 best flights in one "save" action (airline, times, stops in "product", fare in "price"), then use "ask_human" before proceeding to booking.
+- If approved, advance ONLY to passenger details or payment, then use "handoff". Never click final Pay."""
+
+# Read-only JavaScript: pierces open Shadow DOM, preserves label vs val, and captures empty contenteditable boxes WITHOUT mutating DOM
+JS_EXTRACT = r"""
+() => {
+  const sel = [
+    'a[href]', 'button', 'input', 'textarea', 'select', 'summary',
+    '[role="button"]', '[role="link"]', '[role="option"]', '[role="tab"]',
+    '[role="menuitem"]', '[role="checkbox"]', '[role="radio"]', '[role="combobox"]',
+    '[role="textbox"]', '[contenteditable="true"]', '[contenteditable=""]'
+  ].join(', ');
+
+  const candidates = [];
+  const collect = (root) => {
+    if (!root || candidates.length >= 480) return;
+    for (const el of root.querySelectorAll(sel)) {
+      candidates.push(el);
+      if (candidates.length >= 480) break;
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) collect(el.shadowRoot);
+      if (candidates.length >= 480) return;
+    }
+    if (root === document) {
+      for (const el of root.querySelectorAll('div, span, li, td')) {
+        if (candidates.length >= 480) break;
+        const cs = getComputedStyle(el);
+        if (cs.cursor === 'pointer' && el.children.length <= 2) {
+          candidates.push(el);
+        }
+      }
+    }
+  };
+  collect(document);
+
+  const deepElementFromPoint = (x, y) => {
+    let cur = document.elementFromPoint(x, y);
+    while (cur && cur.shadowRoot && cur.shadowRoot.elementFromPoint) {
+      const inner = cur.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === cur) break;
+      cur = inner;
+    }
+    return cur;
+  };
+
+  const isRelated = (a, b) => {
+    if (!a || !b) return false;
+    let n = b;
+    while (n) {
+      if (n === a) return true;
+      n = n.parentNode || n.host || null;
+    }
+    n = a;
+    while (n) {
+      if (n === b) return true;
+      n = n.parentNode || n.host || null;
+    }
+    return false;
+  };
+
+  const seen = new Set();
+  const elements = [];
+  let id = 0;
+  for (const el of candidates) {
+    if (seen.has(el)) continue;
+    seen.add(el);
+    const r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6) continue;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) continue;
+    const s = getComputedStyle(el);
+    if (s.visibility === 'hidden' || s.display === 'none' || parseFloat(s.opacity || '1') < 0.05) continue;
+
+    const cx = Math.round(Math.max(2, Math.min(window.innerWidth - 2, r.left + r.width / 2)));
+    const cy = Math.round(Math.max(2, Math.min(window.innerHeight - 2, r.top + r.height / 2)));
+    const topEl = deepElementFromPoint(cx, cy);
+    if (topEl && !isRelated(el, topEl)) continue;
+
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    const ceAttr = el.getAttribute('contenteditable');
+    const isEditable = ceAttr === 'true' || ceAttr === '' || el.isContentEditable;
+    const isField = ['input', 'textarea', 'select'].includes(tag) || isEditable || role === 'textbox' || role === 'combobox';
+
+    let label = (
+      el.getAttribute('aria-label') ||
+      el.getAttribute('placeholder') ||
+      el.getAttribute('name') ||
+      el.getAttribute('title') ||
+      ''
+    ).replace(/\s+/g, ' ').trim();
+    if (!label && el.id) {
+      const lblEl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lblEl) label = (lblEl.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+
+    const val = (
+      ['input', 'textarea', 'select'].includes(tag)
+        ? (el.value || '')
+        : isEditable
+          ? (el.innerText || '')
+          : ''
+    ).replace(/\s+/g, ' ').trim();
+
+    const inner = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    const rawText = (isField ? (label || val || inner) : (inner || label || val)).slice(0, 75);
+
+    if (!rawText && !isField) continue;
+
+    elements.push({
+      id,
+      tag: isEditable && tag === 'div' ? 'editable' : tag,
+      type: (el.getAttribute('type') || (isEditable ? 'contenteditable' : '')).toLowerCase(),
+      role,
+      href: tag === 'a' ? (el.href || '').slice(0, 140) : '',
+      label: label.slice(0, 50),
+      val: isField ? val.slice(0, 60) : '',
+      text: rawText,
+      x: cx,
+      y: cy,
+      w: Math.round(r.width),
+      h: Math.round(r.height)
+    });
+    id++;
+    if (id >= 120) break;
+  }
+
+  const iframes = [];
+  for (const f of document.querySelectorAll('iframe')) {
+    const r = f.getBoundingClientRect();
+    const s = getComputedStyle(f);
+    if (s.visibility === 'hidden' || s.display === 'none') continue;
+    iframes.push({
+      src: (f.getAttribute('src') || '').slice(0, 300),
+      w: Math.round(r.width),
+      h: Math.round(r.height)
+    });
+  }
+
+  return {
+    title: document.title || '',
+    text: (document.body ? (document.body.innerText || '') : '').slice(0, 2500),
+    elements,
+    iframes
+  };
+}
+"""
+
+
+async def human_sleep(seconds, stop, pause_ctrl=None):
+    """Sleep in small slices so Stop or Pause requests respond immediately."""
+    end = time.monotonic() + max(0.0, seconds)
+    while time.monotonic() < end:
+        if stop.is_set() or (pause_ctrl and pause_ctrl.manual_pause):
+            return
+        await asyncio.sleep(min(0.12, max(0.01, end - time.monotonic())))
+
+
+async def human_move(page, mouse_pos, target_x, target_y, w=20, h=20):
+    """Move the cursor along a gentle quadratic Bezier curve with micro-jitter instead of teleporting."""
+    max_jx = min(8.0, max(1.0, w * 0.18))
+    max_jy = min(6.0, max(1.0, h * 0.18))
+    dest_x = target_x + random.uniform(-max_jx, max_jx)
+    dest_y = target_y + random.uniform(-max_jy, max_jy)
+
+    start_x, start_y = mouse_pos["x"], mouse_pos["y"]
+    ctrl_x = (start_x + dest_x) / 2.0 + random.uniform(-45.0, 45.0)
+    ctrl_y = (start_y + dest_y) / 2.0 + random.uniform(-35.0, 35.0)
+
+    steps = random.randint(12, 20)
+    for i in range(1, steps + 1):
+        t = i / steps
+        inv = 1.0 - t
+        px = inv * inv * start_x + 2 * inv * t * ctrl_x + t * t * dest_x
+        py = inv * inv * start_y + 2 * inv * t * ctrl_y + t * t * dest_y
+        await page.mouse.move(px, py)
+        await asyncio.sleep(random.uniform(0.003, 0.009))
+
+    mouse_pos["x"] = dest_x
+    mouse_pos["y"] = dest_y
+
+
+async def human_click(page, mouse_pos, el):
+    await human_move(page, mouse_pos, el["x"], el["y"], el.get("w", 20), el.get("h", 20))
+    await asyncio.sleep(random.uniform(0.05, 0.12))
+    await page.mouse.down()
+    await asyncio.sleep(random.uniform(0.035, 0.085))
+    await page.mouse.up()
+
+
+async def human_type(page, mouse_pos, el, text, press_enter=False, clear_first=True):
+    await human_click(page, mouse_pos, el)
+    await asyncio.sleep(random.uniform(0.08, 0.16))
+    if clear_first and el.get("val") and el.get("tag") in ("input", "textarea", "editable"):
+        select_all = "Meta+A" if sys.platform == "darwin" else "Control+A"
+        await page.keyboard.press(select_all)
+        await asyncio.sleep(random.uniform(0.03, 0.07))
+        await page.keyboard.press("Backspace")
+        await asyncio.sleep(random.uniform(0.04, 0.09))
+
+    for ch in str(text):
+        await page.keyboard.type(ch)
+        if ch == " ":
+            await asyncio.sleep(random.uniform(0.055, 0.12))
+        else:
+            await asyncio.sleep(random.uniform(0.025, 0.065))
+
+    if press_enter:
+        await asyncio.sleep(random.uniform(0.12, 0.24))
+        await page.keyboard.press("Enter")
+
+
+def format_element_line(e):
+    desc = f'[{e["id"]}] <{e["tag"]}>'
+    kind = e.get("type") or e.get("role", "")
+    if kind:
+        desc += f" {kind}"
+    if e.get("label") and ("val" in e and (e["val"] != "" or e["tag"] in ("input", "textarea", "select", "editable"))):
+        desc += f' label="{e["label"]}" val="{e.get("val", "")}"'
+    else:
+        desc += f' "{e.get("text", "")}"'
+    if e.get("href"):
+        desc += f' href={e["href"]}'
+    return desc.replace("  ", " ")
+
+
+async def decide(
+    task,
+    shot,
+    url,
+    elements,
+    text,
+    history,
+    saved,
+    plan_text,
+    step_info,
+    preferred_model=None,
+    loop_warning="",
+    shot_mime="image/jpeg",
+    on_model_note=None,
+):
+    system_text = SYSTEM + (FLIGHT_RULES if is_flight_task(task) else "")
+    el_lines = "\n".join(format_element_line(e) for e in elements)
+    hist = "\n".join(history[-12:]) or "none"
+    saved_lines = "\n".join(
+        f"{i+1}. {format_saved_item(s)}" for i, s in enumerate(saved)
+    ) or "nothing saved yet"
+    warn_block = f"\nWARNING: {loop_warning}\n" if loop_warning else ""
+    prompt = (
+        f"TASK: {task}\nTODAY: {date.today().isoformat()}\n{step_info}\nCURRENT URL: {url}\n"
+        f"{warn_block}\n"
+        f"PLAN:\n{plan_text}\n\n"
+        f"SAVED ITEMS:\n{saved_lines}\n\n"
+        f"INTERACTIVE ELEMENTS:\n{el_lines}\n\n"
+        f"PAGE TEXT:\n{text}\n\nPREVIOUS STEPS:\n{hist}\n\nReply with ONE JSON action."
+    )
+
+    env_models = [
+        m.strip()
+        for m in os.getenv("GEMINI_MODELS", ",".join(MODELS or [FAST_MODEL])).split(",")
+        if m.strip()
+    ]
+    if preferred_model:
+        models = [preferred_model] + [m for m in env_models if m != preferred_model]
+    else:
+        models = list(env_models) or [FAST_MODEL]
+
+    local_info = get_local_llm_info()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    last_cloud_err = None
+
+    # 1. Try Cloud Gemini models first (unless GEMINI_API_KEY is explicitly set to 'local')
+    if api_key and api_key.lower() != "local" and genai is not None:
+        try:
+            client = get_genai_client()
+            for model_name in models:
+                try:
+                    cfg_kwargs = dict(
+                        system_instruction=system_text,
+                        response_mime_type="application/json",
+                        temperature=0.2,
+                    )
+                    if hasattr(types, "ThinkingConfig"):
+                        budget = 256 if (preferred_model and model_name == preferred_model and loop_warning) else 0
+                        cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=budget)
+
+                    resp = await asyncio.wait_for(
+                        client.aio.models.generate_content(
+                            model=model_name,
+                            contents=[types.Part.from_bytes(data=shot, mime_type=shot_mime), prompt],
+                            config=types.GenerateContentConfig(**cfg_kwargs),
+                        ),
+                        timeout=30,
+                    )
+                    return extract_json_object(resp.text)
+                except Exception as e:
+                    if "thinking" in str(e).lower():
+                        try:
+                            resp = await asyncio.wait_for(
+                                client.aio.models.generate_content(
+                                    model=model_name,
+                                    contents=[types.Part.from_bytes(data=shot, mime_type=shot_mime), prompt],
+                                    config=types.GenerateContentConfig(
+                                        system_instruction=system_text,
+                                        response_mime_type="application/json",
+                                        temperature=0.2,
+                                    ),
+                                ),
+                                timeout=30,
+                            )
+                            return extract_json_object(resp.text)
+                        except Exception as inner_e:
+                            e = inner_e
+                    last_cloud_err = e
+                    print(f"   {model_name} failed: {str(e)[:70]}")
+                    await asyncio.sleep(0.4)
+        except Exception as client_err:
+            last_cloud_err = client_err
+
+    # 2. Automatic Local Qwen 14B Backup when cloud Gemini fails or quota is exhausted
+    if local_info["enabled"]:
+        try:
+            action_obj, used_local = await call_local_qwen_fallback(system_text, prompt)
+            if on_model_note:
+                await on_model_note(f"model: Cloud Gemini unavailable; used local backup ({used_local})")
+            return action_obj
+        except Exception as local_err:
+            if last_cloud_err is not None:
+                raise RuntimeError(
+                    f"Cloud Gemini failed ({str(last_cloud_err)[:80]}) and Local Qwen backup failed ({str(local_err)[:80]})"
+                ) from local_err
+            raise
+
+    if last_cloud_err is not None:
+        raise last_cloud_err
+    # Trigger standard missing-key error if both cloud key and local backup are disabled
+    get_genai_client()
+    raise RuntimeError("No LLM configured")
+
+
+async def act(page, context, a, elements, mouse_pos, stop, pause_ctrl=None):
+    """Execute browser action and return the active page (in case close_tab switched tabs)."""
+    t = a.get("action")
+    if t == "goto":
+        await page.goto(a["url"], wait_until="domcontentloaded", timeout=30000)
+        await human_sleep(random.uniform(1.2, 2.0), stop, pause_ctrl)
+        return page
+
+    if t == "click":
+        el = next((e for e in elements if e["id"] == a.get("id")), None)
+        if not el:
+            raise ValueError(f'Element id {a.get("id")} is not visible on screen')
+        prev_url = page.url
+        await human_click(page, mouse_pos, el)
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=4000)
+        except Exception:
+            pass
+        delay = random.uniform(1.2, 2.1) if page.url != prev_url or el.get("href") else random.uniform(0.55, 0.95)
+        await human_sleep(delay, stop, pause_ctrl)
+        return page
+
+    if t == "type":
+        el = next((e for e in elements if e["id"] == a.get("id")), None)
+        if not el:
+            raise ValueError(f'Input element id {a.get("id")} is not visible on screen')
+        press_enter = bool(a.get("enter"))
+        await human_type(page, mouse_pos, el, a.get("text", ""), press_enter=press_enter)
+        if press_enter:
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=4500)
+            except Exception:
+                pass
+            await human_sleep(random.uniform(1.1, 1.9), stop, pause_ctrl)
+        else:
+            await human_sleep(random.uniform(0.35, 0.65), stop, pause_ctrl)
+        return page
+
+    if t in ("scroll", "scroll_up"):
+        direction = -1 if (t == "scroll_up" or str(a.get("direction", "down")).lower() == "up") else 1
+        ticks = random.randint(3, 5)
+        for _ in range(ticks):
+            await page.mouse.wheel(0, direction * random.randint(140, 200))
+            await asyncio.sleep(random.uniform(0.045, 0.10))
+        await human_sleep(random.uniform(0.35, 0.65), stop, pause_ctrl)
+        return page
+
+    if t == "press":
+        await page.keyboard.press(a["key"])
+        await human_sleep(random.uniform(0.5, 0.9), stop, pause_ctrl)
+        return page
+
+    if t == "go_back":
+        try:
+            await page.go_back(wait_until="domcontentloaded", timeout=10000)
+        except Exception:
+            pass
+        await human_sleep(random.uniform(0.8, 1.4), stop, pause_ctrl)
+        return page
+
+    if t == "close_tab":
+        open_pages = [pg for pg in context.pages if not pg.is_closed()]
+        if len(open_pages) > 1:
+            await page.close()
+            remaining = [pg for pg in context.pages if not pg.is_closed()]
+            page = remaining[-1]
+            try:
+                await page.bring_to_front()
+            except Exception:
+                pass
+            await human_sleep(random.uniform(0.3, 0.55), stop, pause_ctrl)
+        else:
+            try:
+                await page.go_back(wait_until="domcontentloaded", timeout=8000)
+            except Exception:
+                pass
+            await human_sleep(random.uniform(0.5, 0.9), stop, pause_ctrl)
+        return page
+
+    if t == "wait":
+        await human_sleep(random.uniform(2.8, 4.0), stop, pause_ctrl)
+        return page
+
+    raise ValueError(f"Unsupported action: {t}")
+
+
+async def perceive(page):
+    """Read the page (elements, text, title, iframes, JPEG screenshot) with zero DOM mutation and no double-sleep."""
+    last = None
+    for _ in range(3):
+        try:
+            try:
+                await page.wait_for_load_state("domcontentloaded", timeout=5000)
+            except Exception:
+                pass
+            try:
+                ready = await page.evaluate("() => document.readyState")
+                if ready == "loading":
+                    await page.wait_for_timeout(300)
+            except Exception:
+                pass
+            snapshot = await page.evaluate(JS_EXTRACT)
+            elements = snapshot.get("elements", [])
+            title = snapshot.get("title", "")
+            iframes = snapshot.get("iframes", [])
+            text = snapshot.get("text", "")
+            shot = await page.screenshot(type="jpeg", quality=65, caret="initial")
+            return elements, text, shot, title, iframes
+        except Exception as e:
+            last = e
+            await page.wait_for_timeout(900)
+    raise last
+
+
+def attach_nav_monitor(page, nav_state):
+    """Record main-frame HTTP status & headers so 429/403 rate limits trip the circuit breaker immediately."""
+    def on_response(resp):
+        try:
+            if resp.frame == page.main_frame and resp.request.resource_type == "document":
+                nav_state["status"] = resp.status
+                nav_state["headers"] = dict(resp.headers)
+                nav_state["url"] = resp.url
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+
+
+async def check_page_blocked(page, text, title, iframes, nav_state):
+    all_iframes = list(iframes or [])
+    try:
+        for fr in page.frames:
+            if fr != page.main_frame and fr.url:
+                if not any(fr.url in (x.get("src") or "") for x in all_iframes):
+                    all_iframes.append({"src": fr.url, "w": 300, "h": 200})
+    except Exception:
+        pass
+
+    status = nav_state.get("status") if nav_state else None
+    headers = nav_state.get("headers") if nav_state else None
+    return detect_block_from_signals(page.url, title, text, all_iframes, nav_status=status, nav_headers=headers)
+
+
+async def run_agent(task, emit, confirm, stop, pause_ctrl=None, max_steps=45):
+    """emit(event) sends updates to the UI. confirm(question) asks the human. stop is an asyncio.Event."""
+    if pause_ctrl is None:
+        pause_ctrl = PauseController()
+
+    if not HAS_PATCHRIGHT and os.getenv("ALLOW_UNSAFE_PLAYWRIGHT") != "1":
+        await emit({
+            "type": "error",
+            "message": "Patchright is not installed. Run 'pip install -r requirements.txt' in backend/ to launch stealth Chrome safely.",
+        })
+        return
+
+    if BROWSER_LOCK.locked():
+        await emit({
+            "type": "error",
+            "message": "Another browser session is already active. Finish or stop it before starting a new task.",
+        })
+        return
+
+    async with BROWSER_LOCK:
+        profile_dir = get_profile_dir()
+        os.makedirs(profile_dir, exist_ok=True)
+        channel = os.getenv("BROWSER_CHANNEL", "chrome").strip() or "chrome"
+
+        async with async_playwright() as p:
+            try:
+                context = await p.chromium.launch_persistent_context(
+                    user_data_dir=profile_dir,
+                    channel=channel,
+                    headless=False,
+                    no_viewport=True,
+                )
+            except Exception as e:
+                await emit({
+                    "type": "error",
+                    "message": (
+                        f"Could not launch real Google Chrome (channel='{channel}') with isolated profile: {str(e)[:140]}. "
+                        "Install Google Chrome or set BROWSER_CHANNEL explicitly in backend/.env."
+                    ),
+                })
+                return
+
+            nav_state = {"status": None, "headers": {}, "url": ""}
+            monitored_pages = set()
+
+            def ensure_monitored(pg):
+                if pg not in monitored_pages:
+                    monitored_pages.add(pg)
+                    attach_nav_monitor(pg, nav_state)
+
+            page = context.pages[0] if context.pages else await context.new_page()
+            ensure_monitored(page)
+
+            new_pages = []
+
+            def on_new_page(pg):
+                ensure_monitored(pg)
+                new_pages.append(pg)
+
+            context.on("page", on_new_page)
+
+            plan = plan_sites(task)
+            if is_flight_task(task):
+                max_steps = max(max_steps, 60)
+            _start_host, start_url = plan[0]
+
+            await emit({
+                "type": "log",
+                "step": 0,
+                "level": "info",
+                "message": f"plan: Sites to visit (isolated Chrome profile): {', '.join(h for h, _ in plan)}",
+            })
+
+            try:
+                await page.goto(start_url, wait_until="domcontentloaded", timeout=30000)
+                await human_sleep(random.uniform(0.9, 1.5), stop, pause_ctrl)
+                await emit({"type": "log", "step": 0, "level": "info", "message": f"goto: Opened start page {start_url}"})
+            except Exception as e:
+                await emit({
+                    "type": "log",
+                    "step": 0,
+                    "level": "error",
+                    "message": f"Initial load warning for {start_url}: {str(e)[:90]}",
+                })
+
+            history, errors = [], 0
+            saved = []
+            visited = set()
+            skipped_hosts = set()
+            nudges = 0
+            booking_asked = False
+            booking_approved = False
+            booking_nudges = 0
+            mouse_pos = {"x": random.uniform(220.0, 580.0), "y": random.uniform(160.0, 440.0)}
+            stuck_detector = StuckDetector()
+            cached_snapshot = None
+
+            try:
+                for step in range(1, max_steps + 1):
+                    if stop.is_set():
+                        await emit({"type": "stopped"})
+                        return
+
+                    # Checkpoint 1: Manual Pause / Take Over before perceiving
+                    if pause_ctrl.manual_pause:
+                        cached_snapshot = None
+                        try:
+                            await page.bring_to_front()
+                        except Exception:
+                            pass
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "info",
+                            "message": "pause: Paused for manual browser takeover",
+                        })
+                        decision = await pause_ctrl.wait_for_resume(
+                            emit, step, pause_ctrl.reason, auto_blocked=False, can_skip=False, url=page.url
+                        )
+                        if decision == "stop" or stop.is_set():
+                            await emit({"type": "stopped"})
+                            return
+                        nav_state["status"] = None
+                        history.append(f"Step {step}: human took over manually and resumed on {page.url}")
+
+                    # Follow the website if it opened a new tab
+                    if new_pages:
+                        cached_snapshot = None
+                        page = new_pages[-1]
+                        new_pages.clear()
+                        ensure_monitored(page)
+                        try:
+                            await page.wait_for_load_state("domcontentloaded", timeout=10000)
+                        except Exception:
+                            pass
+                        await page.bring_to_front()
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "info",
+                            "message": f"plan: The site opened a new tab ({len(context.pages)} open), switched to it",
+                        })
+                    elif page.is_closed() and context.pages:
+                        cached_snapshot = None
+                        page = context.pages[-1]
+                        ensure_monitored(page)
+
+                    # 1. PERCEIVE (reuse snapshot if previous turn was non-mutating like save/extract)
+                    cur_host = host_of(page.url)
+                    if cur_host:
+                        visited.add(cur_host)
+                    if cached_snapshot is not None:
+                        elements, text, shot, title, iframes = cached_snapshot
+                        cached_snapshot = None
+                    else:
+                        try:
+                            elements, text, shot, title, iframes = await perceive(page)
+                        except Exception as e:
+                            errors += 1
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "error",
+                                "message": f"Could not read the page: {str(e)[:80]}",
+                            })
+                            if errors >= 3:
+                                await emit({"type": "error", "message": "Could not read the page. Stopping."})
+                                return
+                            continue
+
+                        await emit({
+                            "type": "screenshot",
+                            "step": step,
+                            "mime": "image/jpeg",
+                            "image": base64.b64encode(shot).decode(),
+                        })
+
+                    def is_done_host(h):
+                        if h in skipped_hosts:
+                            return True
+                        return any(h in v or v in h for v in visited if v)
+
+                    pending = [(h, u) for h, u in plan if not is_done_host(h)]
+
+                    # Checkpoint 2: ZERO-RETRY CIRCUIT BREAKER (Freeze immediately on CAPTCHA / 403 / 429)
+                    block_reason = await check_page_blocked(page, text, title, iframes, nav_state)
+                    site_skipped = False
+                    while block_reason:
+                        try:
+                            await page.bring_to_front()
+                        except Exception:
+                            pass
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "error",
+                            "message": f"shield: {block_reason}",
+                        })
+                        decision = await pause_ctrl.wait_for_resume(
+                            emit,
+                            step,
+                            block_reason,
+                            auto_blocked=True,
+                            can_skip=len(pending) > 0,
+                            url=page.url,
+                        )
+                        if decision == "stop" or stop.is_set():
+                            await emit({"type": "stopped"})
+                            return
+                        if decision == "skip_site" and pending:
+                            if cur_host:
+                                skipped_hosts.add(cur_host)
+                            next_host, next_url = pending[0]
+                            history.append(f"Step {step}: human chose to skip blocked site {cur_host}; moving to {next_host}")
+                            nav_state["status"] = None
+                            await human_sleep(random.uniform(1.2, 2.0), stop, pause_ctrl)
+                            await page.goto(next_url, wait_until="domcontentloaded", timeout=30000)
+                            site_skipped = True
+                            break
+
+                        nav_state["status"] = None
+                        await human_sleep(0.8, stop, pause_ctrl)
+                        try:
+                            elements, text, shot, title, iframes = await perceive(page)
+                            await emit({
+                                "type": "screenshot",
+                                "step": step,
+                                "mime": "image/jpeg",
+                                "image": base64.b64encode(shot).decode(),
+                            })
+                        except Exception:
+                            pass
+                        still_blocked = await check_page_blocked(page, text, title, iframes, nav_state)
+                        if still_blocked:
+                            block_reason = (
+                                "Verification is still visible on this page. Finish completing it in the open Chrome window, "
+                                "then click Resume."
+                            )
+                        else:
+                            history.append(f"Step {step}: human completed verification on {page.url}")
+                            block_reason = None
+
+                    if site_skipped:
+                        continue
+
+                    pending = [(h, u) for h, u in plan if not is_done_host(h)]
+                    plan_text = "\n".join(
+                        f"{i+1}. {h} "
+                        + (
+                            "(skipped by user)"
+                            if h in skipped_hosts
+                            else "(visited)" if is_done_host(h) else f"(NOT visited yet, open with goto {u})"
+                        )
+                        for i, (h, u) in enumerate(plan)
+                    )
+                    open_tab_count = len([pg for pg in context.pages if not pg.is_closed()])
+                    step_info = f"STEP: {step} of {max_steps} | OPEN TABS: {open_tab_count}"
+
+                    # 2. DECIDE (Fast model -> Stuck-Escalated Smart model -> Local Qwen 14B Backup)
+                    fast_m = (os.getenv("GEMINI_FAST_MODEL") or FAST_MODEL).strip()
+                    smart_m = (os.getenv("GEMINI_SMART_MODEL") or SMART_MODEL).strip()
+                    chosen_model, escalated = stuck_detector.consume_model_choice(fast_m, smart_m)
+                    if escalated:
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "info",
+                            "message": f"model: Auto-escalated to {chosen_model} to break loop/error",
+                        })
+
+                    async def log_model_note(msg):
+                        await emit({"type": "log", "step": step, "level": "info", "message": msg})
+
+                    try:
+                        a = await decide(
+                            task,
+                            shot,
+                            page.url,
+                            elements,
+                            text,
+                            history,
+                            saved,
+                            plan_text,
+                            step_info,
+                            preferred_model=chosen_model,
+                            loop_warning=stuck_detector.warning,
+                            shot_mime="image/jpeg",
+                            on_model_note=log_model_note,
+                        )
+                    except Exception as e:
+                        errors += 1
+                        await emit({"type": "log", "step": step, "level": "error", "message": f"LLM error: {e}"})
+                        if errors >= 3:
+                            await emit({"type": "error", "message": "Too many errors. Stopping."})
+                            return
+                        continue
+
+                    # Checkpoint 3: If user clicked Pause while LLM was thinking, withhold stale action and re-perceive
+                    if pause_ctrl.manual_pause:
+                        cached_snapshot = None
+                        try:
+                            await page.bring_to_front()
+                        except Exception:
+                            pass
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "info",
+                            "message": "pause: Paused before executing next action so you can take over safely",
+                        })
+                        decision = await pause_ctrl.wait_for_resume(
+                            emit, step, pause_ctrl.reason, auto_blocked=False, can_skip=False, url=page.url
+                        )
+                        if decision == "stop" or stop.is_set():
+                            await emit({"type": "stopped"})
+                            return
+                        nav_state["status"] = None
+                        history.append(f"Step {step}: human paused and resumed on {page.url}")
+                        continue
+
+                    await emit({
+                        "type": "log",
+                        "step": step,
+                        "level": "info",
+                        "message": f'{a.get("action")}: {a.get("thought", "")}',
+                    })
+
+                    # Finished?
+                    if a.get("action") == "done":
+                        if pending and nudges < 2:
+                            nudges += 1
+                            names = ", ".join(h for h, _ in pending)
+                            history.append(
+                                f"Step {step}: you tried to finish but these sites are NOT visited yet: "
+                                f"{names}. Use goto to open the next one."
+                            )
+                            cached_snapshot = (elements, text, shot, title, iframes)
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "info",
+                                "message": f"plan: Not finished, still need to visit {names}",
+                            })
+                            continue
+
+                        if is_flight_task(task) and saved:
+                            if not booking_asked:
+                                booking_asked = True
+                                _tbl, cheapest_saved = build_comparison(saved)
+                                best = cheapest_saved or saved[0]
+                                ok = await confirm(
+                                    f'Best option: {best["product"]} at {best["price"]}. '
+                                    "Continue to the booking page? I will stop before payment so you can finish it yourself."
+                                )
+                                if ok:
+                                    booking_approved = True
+                                    history.append(
+                                        f'Step {step}: the human APPROVED. Now select this flight ({best["product"]}, '
+                                        f'{best["price"]}), continue ONLY until the passenger details or payment page, '
+                                        "then use 'handoff'. Do not use 'done'."
+                                    )
+                                    cached_snapshot = (elements, text, shot, title, iframes)
+                                    await emit({
+                                        "type": "log",
+                                        "step": step,
+                                        "level": "info",
+                                        "message": "plan: You approved. Moving to the booking page...",
+                                    })
+                                    continue
+                                history.append(f"Step {step}: the human said NO to booking.")
+                            elif booking_approved and booking_nudges < 3:
+                                booking_nudges += 1
+                                history.append(
+                                    f"Step {step}: the human approved booking. Do NOT finish yet. Select the flight and "
+                                    "continue until the passenger details or payment page, then use 'handoff'."
+                                )
+                                cached_snapshot = (elements, text, shot, title, iframes)
+                                await emit({
+                                    "type": "log",
+                                    "step": step,
+                                    "level": "info",
+                                    "message": "plan: Still need to reach the booking page",
+                                })
+                                continue
+
+                        result = a.get("result", "")
+                        table, cheapest = build_comparison(saved)
+                        if table:
+                            await emit({"type": "log", "step": step, "level": "data", "message": table})
+                            if cheapest:
+                                result = (result + "\n\n" if result else "") + (
+                                    f'Lowest price found: {cheapest["product"]} on {cheapest["site"]} '
+                                    f'at {cheapest["price"]}.'
+                                )
+                        elif saved and not result:
+                            result = "Saved items:\n" + "\n".join(format_saved_item(s) for s in saved)
+                        await emit({"type": "done", "result": result})
+                        return
+
+                    # Batch or single Save (caches perception so next step skips redundant screenshot)
+                    if a.get("action") == "save":
+                        new_items = normalize_saved_items(a, host_of(page.url), page.url)
+                        for item in new_items:
+                            saved.append(item)
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "data",
+                                "message": format_saved_item(item),
+                            })
+                        history.append(f"Step {step}: saved {len(new_items)} item(s) on {host_of(page.url)}")
+                        stuck_detector.record_action(a, elements, page.url)
+                        cached_snapshot = (elements, text, shot, title, iframes)
+                        errors = 0
+                        continue
+
+                    if a.get("action") == "extract":
+                        history.append(f'Step {step}: extracted -> {a.get("data")}')
+                        stuck_detector.record_action(a, elements, page.url)
+                        cached_snapshot = (elements, text, shot, title, iframes)
+                        await emit({"type": "log", "step": step, "level": "data", "message": str(a.get("data"))})
+                        continue
+
+                    if a.get("action") == "ask_human":
+                        ok = await confirm(a.get("question", "Continue?"))
+                        history.append(f"Step {step}: asked human, answer={'yes' if ok else 'no'}")
+                        stuck_detector.record_action(a, elements, page.url)
+                        cached_snapshot = (elements, text, shot, title, iframes)
+                        if is_flight_task(task) and saved:
+                            booking_asked = True
+                            booking_approved = ok
+                        continue
+
+                    # Safety: never type into password, card, OTP or UPI fields
+                    if a.get("action") == "type":
+                        el = next((e for e in elements if e["id"] == a.get("id")), None)
+                        field_desc = f'{el.get("label", "")} {el.get("text", "")}' if el else ""
+                        if el and (el["type"] == "password" or PRIVATE_FIELD.search(field_desc)):
+                            history.append(
+                                f"Step {step}: BLOCKED typing into a private field ({field_desc.strip()}). "
+                                "Use 'handoff' so the human enters it."
+                            )
+                            cached_snapshot = (elements, text, shot, title, iframes)
+                            await emit({
+                                "type": "log",
+                                "step": step,
+                                "level": "error",
+                                "message": "Blocked: the agent never types passwords, cards or OTPs.",
+                            })
+                            continue
+
+                    # Quarantined Handoff: stays inside the isolated real Chrome window by default
+                    if a.get("action") == "handoff":
+                        msg = a.get("message") or "Please complete the rest yourself."
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=8000)
+                        except Exception:
+                            pass
+                        try:
+                            await page.bring_to_front()
+                        except Exception:
+                            pass
+                        stuck = ""
+                        try:
+                            body = await page.inner_text("body")
+                            if re.search(r"\bloading\b", body[:600], re.I):
+                                stuck = (
+                                    "\n\nNote: the page was still showing 'Loading' when I handed over. "
+                                    "Try refreshing (F5) inside the open NaviAgent Chrome window."
+                                )
+                        except Exception:
+                            pass
+
+                        opened = False
+                        if os.getenv("OPEN_IN_DEFAULT_BROWSER", "0") == "1" and page.url.startswith("http"):
+                            try:
+                                opened = bool(webbrowser.open(page.url))
+                            except Exception:
+                                opened = False
+
+                        if opened:
+                            tail = (
+                                "\n\nOpened this booking page in your default browser (OPEN_IN_DEFAULT_BROWSER=1). "
+                                "Enter passenger details and complete payment there."
+                            )
+                        else:
+                            tail = (
+                                stuck
+                                + "\n\nThe isolated NaviAgent Chrome window stays open in the foreground for you to finish "
+                                "(up to 15 minutes, or until you close the window) so your session cookies stay intact "
+                                "and your personal browser stays completely untouched."
+                            )
+                        await emit({"type": "done", "result": msg + tail + "\n\nPage link: " + page.url})
+                        if opened:
+                            return
+                        deadline = time.time() + 900
+                        while time.time() < deadline and not stop.is_set() and not page.is_closed():
+                            await asyncio.sleep(1)
+                        return
+
+                    # Human-in-the-loop for sensitive clicks (Submit, Pay, Book, Send, Delete...)
+                    if a.get("action") == "click":
+                        el = next((e for e in elements if e["id"] == a.get("id")), None)
+                        label_or_text = f'{el.get("label", "")} {el.get("text", "")}'.strip() if el else ""
+                        if el and SENSITIVE.search(label_or_text):
+                            ok = await confirm(f'The agent wants to click "{label_or_text}". Allow?')
+                            if not ok:
+                                history.append(f"Step {step}: human DENIED click on {label_or_text}")
+                                cached_snapshot = (elements, text, shot, title, iframes)
+                                continue
+
+                    # Check for A->A or A->B->A->B loops BEFORE recording step history
+                    stuck_triggered = stuck_detector.record_action(a, elements, page.url)
+                    if stuck_triggered:
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "error",
+                            "message": f"loop: {stuck_detector.warning}",
+                        })
+
+                    # 3. ACT (with action-aware stealth pacing)
+                    try:
+                        page = await act(page, context, a, elements, mouse_pos, stop, pause_ctrl)
+                        ensure_monitored(page)
+                        errors = 0
+                        detail = ""
+                        if a.get("action") == "type":
+                            detail = f' text="{str(a.get("text", ""))[:30]}" id={a.get("id")}'
+                        elif a.get("id") is not None:
+                            detail = f' id={a.get("id")}'
+                        history.append(f"Step {step}: {a.get('action')}{detail} OK ({a.get('thought', '')[:70]})")
+                    except Exception as e:
+                        errors += 1
+                        stuck_detector.record_error(e)
+                        history.append(f"Step {step}: {a.get('action')} FAILED: {str(e)[:100]}")
+                        await emit({
+                            "type": "log",
+                            "step": step,
+                            "level": "error",
+                            "message": f"Action failed: {str(e)[:100]}",
+                        })
+                        if errors >= 3:
+                            await emit({"type": "error", "message": "3 failures in a row. Stopping."})
+                            return
+
+                table, _ = build_comparison(saved)
+                if table:
+                    await emit({"type": "log", "step": max_steps, "level": "data", "message": table})
+                await emit({"type": "error", "message": "Reached the step limit. Partial results are shown above."})
+            finally:
+                try:
+                    await context.close()
+                except Exception:
+                    pass
+
+
+if __name__ == "__main__":
+    async def cli_emit(ev):
+        if ev["type"] != "screenshot":
+            print(ev)
+
+    async def cli_confirm(q):
+        return input(q + " (y/n): ").lower() == "y"
+
+    user_task = input("Task: ")
+    asyncio.run(run_agent(user_task, cli_emit, cli_confirm, asyncio.Event()))
+</file>
+
+<file path="backend/server.py" action="update">
+import asyncio
+import json
+import sys
+import uuid
+
+# Playwright / Patchright needs ProactorEventLoop on Windows
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from agent import (
+    FAST_MODEL,
+    SMART_MODEL,
+    PauseController,
+    get_local_llm_info,
+    get_profile_dir,
+    is_browser_busy,
+    reset_browser_profile,
+    run_agent,
+)
+
+app = FastAPI(title="NaviAgent API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+TASKS = {}  # task_id -> {"queue", "stop", "pause", "confirms", "runner"}
+
+
+class TaskIn(BaseModel):
+    task: str
+
+
+class ConfirmIn(BaseModel):
+    confirm_id: str
+    approved: bool
+
+
+class ResumeIn(BaseModel):
+    action: str = "resume"
+
+
+def translate(ev):
+    """Convert agent.py events into the SSE frontend contract."""
+    t = ev.get("type")
+    if t == "screenshot":
+        return [{"type": "screenshot", "step": ev["step"], "image": ev["image"]}]
+    if t == "log":
+        level = ev.get("level")
+        if level == "data":
+            return [{"type": "result", "data": ev.get("message")}]
+        action, _, detail = str(ev.get("message", "")).partition(": ")
+        return [{
+            "type": "step",
+            "step": ev.get("step"),
+            "action": action,
+            "detail": detail or action,
+            "status": "failed" if level == "error" else "success",
+        }]
+    if t == "paused":
+        return [{
+            "type": "paused",
+            "step": ev.get("step"),
+            "reason": ev.get("reason", "Paused for human takeover."),
+            "auto_blocked": bool(ev.get("auto_blocked")),
+            "can_skip": bool(ev.get("can_skip")),
+            "url": ev.get("url", ""),
+        }]
+    if t == "resumed":
+        return [{"type": "resumed", "step": ev.get("step")}]
+    if t == "done":
+        return [{"type": "done", "summary": str(ev.get("result", ""))}]
+    if t == "stopped":
+        return [{"type": "done", "summary": "Stopped by user."}]
+    if t == "error":
+        return [{"type": "error", "message": ev.get("message", "Unknown error")}]
+    return []
+
+
+async def run_task(task_id, text):
+    s = TASKS[task_id]
+    q = s["queue"]
+
+    async def emit(ev):
+        for out in translate(ev):
+            await q.put(out)
+
+    async def confirm(question):
+        cid = uuid.uuid4().hex[:8]
+        fut = asyncio.get_running_loop().create_future()
+        s["confirms"][cid] = fut
+        await q.put({"type": "confirm_required", "confirm_id": cid, "message": question})
+        try:
+            return await fut
+        finally:
+            s["confirms"].pop(cid, None)
+
+    try:
+        await run_agent(text, emit, confirm, s["stop"], pause_ctrl=s["pause"])
+    except Exception as e:
+        await q.put({"type": "error", "message": f"Agent crashed: {e}"})
+    finally:
+        await q.put(None)
+
+
+@app.get("/health")
+async def health():
+    return {
+        "status": "ok",
+        "browser_busy": is_browser_busy(),
+        "profile_dir": get_profile_dir(),
+        "fast_model": FAST_MODEL,
+        "smart_model": SMART_MODEL,
+        "local_backup": get_local_llm_info(),
+    }
+
+
+@app.post("/api/tasks")
+async def create_task(body: TaskIn):
+    if not body.task.strip():
+        raise HTTPException(400, "Task is empty")
+    if is_browser_busy():
+        raise HTTPException(
+            409,
+            "Another browser session is still active (running or in handoff). Stop or close it first.",
+        )
+    task_id = uuid.uuid4().hex[:12]
+    TASKS[task_id] = {
+        "queue": asyncio.Queue(),
+        "stop": asyncio.Event(),
+        "pause": PauseController(),
+        "confirms": {},
+        "runner": None,
+    }
+    TASKS[task_id]["runner"] = asyncio.create_task(run_task(task_id, body.task))
+    return {"task_id": task_id}
+
+
+@app.get("/api/tasks/{task_id}/events")
+async def events(task_id: str):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+
+    async def stream():
+        while True:
+            try:
+                ev = await asyncio.wait_for(s["queue"].get(), timeout=15)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+            if ev is None:
+                break
+            yield f"data: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/tasks/{task_id}/pause")
+async def pause_task(task_id: str):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    reason = "Paused by you. Interact freely with the open Chrome window, then click Resume."
+    s["pause"].request_pause(reason)
+    if not s["pause"].waiting:
+        await s["queue"].put({
+            "type": "pause_pending",
+            "reason": "Pausing safely before the next browser action…",
+        })
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/resume")
+async def resume_task(task_id: str, body: ResumeIn):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    if body.action not in ("resume", "skip_site"):
+        raise HTTPException(400, "Invalid resume action")
+    s["pause"].resume(body.action)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/confirm")
+async def confirm_task(task_id: str, body: ConfirmIn):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    fut = s["confirms"].get(body.confirm_id)
+    if not fut or fut.done():
+        raise HTTPException(404, "Confirmation not found")
+    fut.set_result(body.approved)
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/stop")
+async def stop_task(task_id: str):
+    s = TASKS.get(task_id)
+    if not s:
+        raise HTTPException(404, "Task not found")
+    s["stop"].set()
+    s["pause"].resume("stop")
+    for fut in s["confirms"].values():
+        if not fut.done():
+            fut.set_result(False)
+    return {"ok": True}
+
+
+@app.post("/api/profile/reset")
+async def reset_profile():
+    try:
+        path = reset_browser_profile()
+        return {"ok": True, "profile_dir": path}
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"Could not reset profile: {e}")
+</file>
+
+<file path="backend/test_stealth.py" action="update">
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+import agent
+
+
+def build_shop_html():
+    links = "".join(
+        f'<a href="#item-{i}" style="display:inline-block;margin:1px 3px;font-size:10px;line-height:12px">L{i}</a>'
+        for i in range(75)
+    )
+    return f"""<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Local Mock Shop</title>
+  <style>
+    body {{ margin: 0; font-family: sans-serif; }}
+    #hdr {{ padding: 6px; max-height: 220px; overflow: hidden; }}
+    #q {{ position: fixed; left: 20px; top: 320px; width: 240px; height: 32px; }}
+    #coupon {{ position: fixed; left: 290px; top: 320px; width: 150px; height: 32px; line-height: 32px; text-align: center; background: #eee; cursor: pointer; }}
+    #subj {{ position: fixed; left: 460px; top: 320px; width: 160px; height: 30px; }}
+    #mailBody {{ position: fixed; left: 460px; top: 365px; width: 160px; height: 45px; border: 1px solid #ccc; }}
+    #shadowHost {{ position: fixed; left: 290px; top: 370px; width: 150px; height: 36px; }}
+    #hiddenBtn {{ position: fixed; left: 30px; top: 390px; width: 180px; height: 36px; z-index: 1; }}
+    #modalCover {{ position: fixed; left: 20px; top: 380px; width: 220px; height: 60px; z-index: 50; background: #222; color: #fff; }}
+  </style>
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {{
+      const root = document.documentElement;
+      const q = document.getElementById('q');
+      const coupon = document.getElementById('coupon');
+      const shadowHost = document.getElementById('shadowHost');
+      const sr = shadowHost.attachShadow({{ mode: 'open' }});
+      sr.innerHTML = '<button id="shadowBtn" style="width:140px;height:32px">Shadow Deal</button>';
+
+      root.dataset.domTampered = '0';
+      root.dataset.tamperLog = '';
+      q.dataset.keyCount = '0';
+      coupon.dataset.clicked = '0';
+
+      const obs = new MutationObserver((mutations) => {{
+        const entries = [];
+        for (const m of mutations) {{
+          if (m.target === root && (m.attributeName === 'data-dom-tampered' || m.attributeName === 'data-tamper-log')) continue;
+          if (m.target === q && m.attributeName === 'data-key-count') continue;
+          if (m.target === coupon && m.attributeName === 'data-clicked') continue;
+          entries.push(`${{m.type}}:${{m.target.nodeName}}:${{m.attributeName || ''}}`);
+        }}
+        if (entries.length) {{
+          root.dataset.domTampered = '1';
+          root.dataset.tamperLog = (root.dataset.tamperLog + ' ' + entries.join(',')).trim();
+        }}
+      }});
+      obs.observe(root, {{ attributes: true, childList: true, subtree: true }});
+
+      q.addEventListener('keydown', () => {{
+        q.dataset.keyCount = String(Number(q.dataset.keyCount || '0') + 1);
+      }});
+      coupon.addEventListener('click', () => {{
+        coupon.dataset.clicked = '1';
+      }});
+    }});
+  </script>
+</head>
+<body>
+  <div id="hdr">{links}</div>
+  <input id="q" type="text" placeholder="Search items" />
+  <div id="coupon">Apply Coupon</div>
+  <input id="subj" type="text" aria-label="Subject" value="WronglyMashedText" />
+  <div id="mailBody" contenteditable="true" aria-label="Message Body"></div>
+  <div id="shadowHost"></div>
+  <button id="hiddenBtn">Hidden Behind Modal</button>
+  <div id="modalCover">Modal Cover</div>
+</body>
+</html>"""
+
+
+class StealthAndCircuitBreakerTests(unittest.TestCase):
+    def test_block_detector_matrix(self):
+        normal = agent.detect_block_from_signals(
+            url="https://www.amazon.in/s?k=headphones",
+            title="Amazon.in : headphones",
+            body_text="Sony WH-1000XM5 Wireless Noise Cancelling Headphones Rs 26,990. Protected by reCAPTCHA.",
+            visible_iframes=[
+                {"src": "https://www.google.com/recaptcha/api2/anchor?ar=1&size=invisible", "w": 256, "h": 60},
+                {"src": "https://challenges.cloudflare.com/pixel", "w": 1, "h": 1},
+            ],
+            nav_status=200,
+            nav_headers={"server": "Server"},
+        )
+        self.assertIsNone(normal)
+
+        r429 = agent.detect_block_from_signals(
+            url="https://www.makemytrip.com/flights",
+            title="Flights",
+            body_text="Too many requests",
+            visible_iframes=[],
+            nav_status=429,
+            nav_headers={},
+        )
+        self.assertIsNotNone(r429)
+        self.assertIn("429", r429)
+
+        r403 = agent.detect_block_from_signals(
+            url="https://example.com",
+            title="Just a moment...",
+            body_text="Checking your browser",
+            visible_iframes=[],
+            nav_status=403,
+            nav_headers={"cf-mitigated": "challenge", "server": "cloudflare"},
+        )
+        self.assertIsNotNone(r403)
+        self.assertIn("403", r403)
+
+    def test_plan02_stuck_detector_batch_save_and_qwen_backup(self):
+        # 1. Email addresses in prompts must NOT become fake websites in plan_sites()
+        sites = agent.plan_sites("open gmail and send email to mandadijaideep@gmail.com subject Intro")
+        self.assertEqual(sites, [("mail.google.com", "https://mail.google.com")])
+
+        # 2. Batch save + notes formatting
+        items = agent.normalize_saved_items(
+            {
+                "action": "save",
+                "items": [
+                    {"product": "Villa A", "price": "Rs 7,500", "notes": "4.8*, free cancel"},
+                    {"product": "Villa B", "price": "Rs 6,900", "notes": "4.9*, pool"},
+                ],
+            },
+            default_site="airbnb.co.in",
+            default_url="https://airbnb.co.in/rooms/1",
+        )
+        self.assertEqual(len(items), 2)
+        table, cheapest = agent.build_comparison(items)
+        self.assertEqual(cheapest["product"], "Villa B")
+        self.assertIn("4.9*, pool", table)
+
+        # 3. StuckDetector catches both A->A and A->B->A->B (Send <-> OK Gmail loop)
+        det = agent.StuckDetector()
+        els = [
+            {"id": 10, "tag": "button", "label": "Send", "text": "Send"},
+            {"id": 11, "tag": "button", "label": "OK", "text": "OK"},
+        ]
+        self.assertFalse(det.record_action({"action": "click", "id": 10}, els, "https://mail.google.com"))
+        self.assertFalse(det.record_action({"action": "click", "id": 11}, els, "https://mail.google.com"))
+        self.assertFalse(det.record_action({"action": "click", "id": 10}, els, "https://mail.google.com"))
+        self.assertTrue(det.record_action({"action": "click", "id": 11}, els, "https://mail.google.com"))
+        self.assertIn("CYCLE DETECTED", det.warning)
+
+        m1, esc1 = det.consume_model_choice("gemini-3.1-flash-lite", "gemini-helium")
+        m2, esc2 = det.consume_model_choice("gemini-3.1-flash-lite", "gemini-helium")
+        m3, esc3 = det.consume_model_choice("gemini-3.1-flash-lite", "gemini-helium")
+        self.assertEqual((m1, esc1), ("gemini-helium", True))
+        self.assertEqual((m2, esc2), ("gemini-helium", True))
+        self.assertEqual((m3, esc3), ("gemini-3.1-flash-lite", False))
+
+        # 4. Local Qwen 14B Backup test (mock Ollama server with 404 tag auto-discovery + <think> stripping)
+        async def test_qwen_fallback():
+            seen_models = []
+
+            async def handle_ollama(reader, writer):
+                try:
+                    req_line = await asyncio.wait_for(reader.readline(), timeout=5)
+                    content_len = 0
+                    while True:
+                        hdr = await asyncio.wait_for(reader.readline(), timeout=5)
+                        if hdr in (b"\r\n", b"\n", b""):
+                            break
+                        low_h = hdr.decode("utf-8", errors="ignore").lower()
+                        if low_h.startswith("content-length:"):
+                            content_len = int(low_h.split(":", 1).strip())
+                    body_raw = await reader.readexactly(content_len) if content_len else b""
+                    parts = req_line.decode("utf-8", errors="ignore").split()
+                    path = parts if len(parts) >= 2 else "/"
+
+                    if path == "/api/tags":
+                        payload = json.dumps({"models": [{"name": "qwen2.5:14b-instruct"}]}).encode()
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                            + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+                            + payload
+                        )
+                    elif path == "/api/chat":
+                        req_json = json.loads(body_raw.decode("utf-8"))
+                        m_req = req_json.get("model")
+                        seen_models.append(m_req)
+                        if m_req != "qwen2.5:14b-instruct":
+                            err_b = b'{"error":"model not found"}'
+                            resp = (
+                                b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n"
+                                + f"Content-Length: {len(err_b)}\r\nConnection: close\r\n\r\n".encode()
+                                + err_b
+                            )
+                        else:
+                            reply = {
+                                "message": {
+                                    "content": '<think>Recipient empty</think>{"thought": "qwen14b backup ok", "action": "scroll", "direction": "down"}'
+                                }
+                            }
+                            payload = json.dumps(reply).encode()
+                            resp = (
+                                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode()
+                                + payload
+                            )
+                    else:
+                        resp = b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"
+                    writer.write(resp)
+                    await writer.drain()
+                finally:
+                    writer.close()
+
+            srv = await asyncio.start_server(handle_ollama, "127.0.0.1", 0)
+            _host, port = srv.sockets[0].getsockname()[:2]
+            saved_env = {k: os.environ.get(k) for k in ("GEMINI_API_KEY", "LOCAL_LLM_ENABLED", "LOCAL_LLM_URL", "LOCAL_LLM_MODEL")}
+            agent._DISCOVERED_LOCAL_MODEL = None
+            notes = []
+            try:
+                os.environ["GEMINI_API_KEY"] = "local"
+                os.environ["LOCAL_LLM_ENABLED"] = "1"
+                os.environ["LOCAL_LLM_URL"] = f"http://127.0.0.1:{port}"
+                os.environ["LOCAL_LLM_MODEL"] = "qwen2.5:14b"
+
+                async def record_note(m):
+                    notes.append(m)
+
+                act_res = await agent.decide(
+                    task="scroll down",
+                    shot=b"\xff\xd8\xff",
+                    url="https://example.com",
+                    elements=[],
+                    text="Sample",
+                    history=[],
+                    saved=[],
+                    plan_text="1. example.com (visited)",
+                    step_info="STEP: 1 of 10",
+                    on_model_note=record_note,
+                )
+                self.assertEqual(act_res["action"], "scroll")
+                self.assertEqual(act_res["thought"], "qwen14b backup ok")
+                self.assertEqual(seen_models, ["qwen2.5:14b", "qwen2.5:14b-instruct"])
+                self.assertTrue(any("qwen2.5:14b-instruct" in n for n in notes))
+            finally:
+                agent._DISCOVERED_LOCAL_MODEL = None
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+                srv.close()
+                await srv.wait_closed()
+
+        asyncio.run(test_qwen_fallback())
+
+    def test_windows_profile_quarantine_and_guards(self):
+        win_path = agent.default_profile_dir_for_platform(
+            platform_name="win32",
+            env={"LOCALAPPDATA": r"C:\Users\Test\AppData\Local"},
+        )
+        self.assertEqual(
+            win_path.lower().replace("/", "\\"),
+            r"c:\users\test\appdata\local\naviagent\chrome-profile",
+        )
+        for unsafe in (
+            r"C:\Users\Test\AppData\Local\Google\Chrome\User Data",
+            r"C:\Users\Test\AppData\Local\Microsoft\Edge\User Data",
+            "/",
+            ".",
+            "~",
+        ):
+            with self.assertRaises(ValueError):
+                agent.validate_safe_profile_dir(unsafe)
+
+        with tempfile.TemporaryDirectory() as parent:
+            prof = os.path.join(parent, "naviagent-test-profile")
+            os.makedirs(prof, exist_ok=True)
+            cookie_file = os.path.join(prof, "Cookies")
+            with open(cookie_file, "w", encoding="utf-8") as f:
+                f.write("stale_cookie")
+            cleaned = agent.reset_browser_profile(prof)
+            self.assertEqual(cleaned, os.path.abspath(prof))
+            self.assertFalse(os.path.exists(cookie_file))
+
+            async def check_locked():
+                async with agent.BROWSER_LOCK:
+                    with self.assertRaises(RuntimeError):
+                        agent.reset_browser_profile(prof)
+
+            asyncio.run(check_locked())
+
+    def test_pause_controller_and_api_routes(self):
+        async def run_flow():
+            emitted = []
+
+            async def emit(ev):
+                emitted.append(ev)
+
+            ctrl = agent.PauseController()
+            ctrl.request_pause("User clicked pause")
+            self.assertTrue(ctrl.manual_pause)
+
+            async def trigger_resume():
+                await asyncio.sleep(0.03)
+                ctrl.resume("skip_site")
+
+            asyncio.create_task(trigger_resume())
+            decision = await ctrl.wait_for_resume(
+                emit, step=3, reason="Blocked on site", auto_blocked=True, can_skip=True, url="https://amazon.in"
+            )
+            self.assertEqual(decision, "skip_site")
+            self.assertEqual(emitted[0]["type"], "paused")
+            self.assertEqual(emitted[-1]["type"], "resumed")
+
+        asyncio.run(run_flow())
+
+        try:
+            import server
+            from fastapi import HTTPException
+        except ImportError:
+            return
+
+        done_out = server.translate({"type": "done", "result": "Final summary"})
+        self.assertEqual(done_out, [{"type": "done", "summary": "Final summary"}])
+
+        async def check_routes():
+            tid = "unit-test-task"
+            server.TASKS[tid] = {
+                "queue": asyncio.Queue(),
+                "stop": asyncio.Event(),
+                "pause": agent.PauseController(),
+                "confirms": {},
+                "runner": None,
+            }
+            try:
+                await server.pause_task(tid)
+                ev = await asyncio.wait_for(server.TASKS[tid]["queue"].get(), timeout=1)
+                self.assertEqual(ev["type"], "pause_pending")
+
+                with self.assertRaises(HTTPException) as ctx:
+                    await server.resume_task(tid, server.ResumeIn(action="invalid"))
+                self.assertEqual(ctx.exception.status_code, 400)
+
+                async with agent.BROWSER_LOCK:
+                    with self.assertRaises(HTTPException) as busy_ctx:
+                        await server.create_task(server.TaskIn(task="check amazon"))
+                    self.assertEqual(busy_ctx.exception.status_code, 409)
+
+                    with self.assertRaises(HTTPException) as reset_ctx:
+                        await server.reset_profile()
+                    self.assertEqual(reset_ctx.exception.status_code, 409)
+            finally:
+                server.TASKS.pop(tid, None)
+
+        asyncio.run(check_routes())
+
+    def test_live_patchright_local_server_stealth_and_zero_retry(self):
+        if not agent.HAS_PATCHRIGHT:
+            self.fail("Patchright is not installed. Run: pip install -r requirements.txt")
+
+        async def run_e2e():
+            state = {"ratelimit_hits": 0}
+            shop_bytes = build_shop_html().encode("utf-8")
+            page2_bytes = b"<html><head><title>Detail Page</title></head><body><a href='/shop'>Back</a></body></html>"
+            rl_bytes = b"<html><head><title>Rate Limited</title></head><body>Rate limit exceeded</body></html>"
+
+            async def handle_http(reader, writer):
+                try:
+                    req_line = await asyncio.wait_for(reader.readline(), timeout=5)
+                    while True:
+                        hdr = await asyncio.wait_for(reader.readline(), timeout=5)
+                        if hdr in (b"\r\n", b"\n", b""):
+                            break
+                    parts = req_line.decode("utf-8", errors="ignore").split()
+                    path = parts if len(parts) >= 2 else "/"
+                    if path.startswith("/ratelimit"):
+                        state["ratelimit_hits"] += 1
+                        resp = (
+                            b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/html; charset=utf-8\r\n"
+                            + f"Content-Length: {len(rl_bytes)}\r\nConnection: close\r\n\r\n".encode()
+                            + rl_bytes
+                        )
+                    elif path.startswith("/detail"):
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                            + f"Content-Length: {len(page2_bytes)}\r\nConnection: close\r\n\r\n".encode()
+                            + page2_bytes
+                        )
+                    else:
+                        resp = (
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                            + f"Content-Length: {len(shop_bytes)}\r\nConnection: close\r\n\r\n".encode()
+                            + shop_bytes
+                        )
+                    writer.write(resp)
+                    await writer.drain()
+                finally:
+                    writer.close()
+
+            srv = await asyncio.start_server(handle_http, "127.0.0.1", 0)
+            _bind_host, port = srv.sockets[0].getsockname()[:2]
+
+            prev_profile = os.environ.get("BROWSER_PROFILE_DIR")
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    prof = os.path.join(tmp, "naviagent-e2e-profile")
+                    os.makedirs(prof, exist_ok=True)
+                    os.environ["BROWSER_PROFILE_DIR"] = prof
+                    channel = os.getenv("BROWSER_CHANNEL", "chrome").strip() or "chrome"
+
+                    async with agent.async_playwright() as p:
+                        ctx = await p.chromium.launch_persistent_context(
+                            user_data_dir=prof,
+                            channel=channel,
+                            headless=False,
+                            no_viewport=True,
+                        )
+                        try:
+                            page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+                            await page.goto(f"http://127.0.0.1:{port}/shop", wait_until="domcontentloaded")
+                            self.assertFalse(await page.evaluate("() => navigator.webdriver"))
+
+                            elements, _text, shot, _title, _iframes = await agent.perceive(page)
+                            # Verify JPEG magic bytes (FF D8 FF)
+                            self.assertEqual(shot[:3], b"\xff\xd8\xff")
+                            self.assertGreater(len(elements), 75)
+
+                            tamper_log = await page.evaluate("() => document.documentElement.dataset.tamperLog")
+                            self.assertEqual(
+                                await page.evaluate("() => document.documentElement.dataset.domTampered"),
+                                "0",
+                                msg=f"Unexpected DOM mutation observed: {tamper_log}",
+                            )
+
+                            # Verify Open Shadow DOM button, modal occlusion, Subject label vs val, and empty contenteditable Body
+                            texts = [e["text"] for e in elements]
+                            self.assertIn("Shadow Deal", texts)
+                            self.assertNotIn("Hidden Behind Modal", texts)
+
+                            subj_el = next(e for e in elements if e.get("label") == "Subject")
+                            self.assertEqual(subj_el["val"], "WronglyMashedText")
+                            subj_line = agent.format_element_line(subj_el)
+                            self.assertIn('label="Subject"', subj_line)
+                            self.assertIn('val="WronglyMashedText"', subj_line)
+
+                            body_el = next(e for e in elements if e.get("label") == "Message Body")
+                            self.assertEqual(body_el["val"], "")
+
+                            # Verify human_type on empty input AND replacement on pre-filled Subject input
+                            search_el = next(e for e in elements if "Search items" in e["text"])
+                            coupon_el = next(e for e in elements if e["text"] == "Apply Coupon")
+                            mouse_pos = {"x": 120.0, "y": 120.0}
+
+                            await agent.human_type(page, mouse_pos, search_el, "sony", press_enter=False)
+                            self.assertEqual(await page.evaluate("() => document.getElementById('q').value"), "sony")
+                            key_count = int(
+                                await page.evaluate("() => document.getElementById('q').dataset.keyCount") or "0"
+                            )
+                            self.assertGreaterEqual(key_count, 4)
+
+                            await agent.human_type(page, mouse_pos, subj_el, "Intro", press_enter=False)
+                            self.assertEqual(await page.evaluate("() => document.getElementById('subj').value"), "Intro")
+
+                            await agent.human_click(page, mouse_pos, coupon_el)
+                            self.assertEqual(
+                                await page.evaluate("() => document.getElementById('coupon').dataset.clicked"),
+                                "1",
+                            )
+                            tamper_log_after = await page.evaluate("() => document.documentElement.dataset.tamperLog")
+                            self.assertEqual(
+                                await page.evaluate("() => document.documentElement.dataset.domTampered"),
+                                "0",
+                                msg=f"Unexpected DOM mutation after interaction: {tamper_log_after}",
+                            )
+
+                            # Verify multi-tab close_tab returns cleanly to /shop
+                            stop_ev = asyncio.Event()
+                            tab2 = await ctx.new_page()
+                            await tab2.goto(f"http://127.0.0.1:{port}/detail", wait_until="domcontentloaded")
+                            active_pg = await agent.act(tab2, ctx, {"action": "close_tab"}, elements, mouse_pos, stop_ev)
+                            self.assertIn("/shop", active_pg.url)
+                        finally:
+                            await ctx.close()
+
+                    # Verify Zero-Retry Circuit Breaker freezes immediately on HTTP 429 with 1 hit
+                    stop_ev = asyncio.Event()
+                    pause_ctrl = agent.PauseController()
+                    paused_events = []
+
+                    async def emit(ev):
+                        if ev.get("type") == "paused":
+                            paused_events.append(ev)
+                            stop_ev.set()
+                            pause_ctrl.resume("stop")
+
+                    async def confirm(_q):
+                        return False
+
+                    await agent.run_agent(
+                        f"open http://127.0.0.1:{port}/ratelimit",
+                        emit,
+                        confirm,
+                        stop_ev,
+                        pause_ctrl=pause_ctrl,
+                        max_steps=5,
+                    )
+                    self.assertEqual(len(paused_events), 1)
+                    self.assertEqual(state["ratelimit_hits"], 1)
+            finally:
+                if prev_profile is None:
+                    os.environ.pop("BROWSER_PROFILE_DIR", None)
+                else:
+                    os.environ["BROWSER_PROFILE_DIR"] = prev_profile
+                srv.close()
+                await srv.wait_closed()
+
+        asyncio.run(run_e2e())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+</file>
+
+<command cwd="backend" reason="Run Plan 01 + Plan 02 unit and live Patchright stealth, Shadow DOM, Gmail form semantics, multi-tab, stuck-loop, and Qwen 14B backup tests">
+python test_stealth.py
+</command>
+
+<command cwd="frontend" reason="Verify frontend lint passes cleanly">
+npm run lint
+</command>
+
+<command cwd="frontend" reason="Verify frontend Vite build succeeds">
+npm run build
+</command>
+
+<patch_complete />

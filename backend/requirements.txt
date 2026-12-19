@@ -1,5 +1,5 @@
 fastapi
 uvicorn[standard]
-playwright
+patchright
 google-genai
 python-dotenv

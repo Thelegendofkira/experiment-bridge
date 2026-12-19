@@ -1,0 +1,13 @@
+{
+  "runId": "2026-12-16_15-27-38",
+  "timestamp": "2026-12-16T09:57:39.728Z",
+  "summary": "Rewrite backend/test_all.py to run model reachability + vision/JSON checks concurrently with a strict 10s per-model timeout and unbuffered stdout so it finishes in ~10-15s instead of timing out at 90s.",
+  "entries": [
+    {
+      "path": "backend/test_all.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_all.py"
+    }
+  ]
+}

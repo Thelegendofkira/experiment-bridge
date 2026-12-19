@@ -1,0 +1,12 @@
+Command   : npm run lint
+CWD       : frontend
+Reason    : Verify frontend lint passes cleanly
+Status    : executed
+Exit Code : 0
+Timed Out : false
+Duration  : 2424 ms
+------------------------------------------------------------
+
+> frontend@0.0.0 lint
+> eslint .
+

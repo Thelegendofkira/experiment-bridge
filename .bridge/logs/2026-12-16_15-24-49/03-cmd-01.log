@@ -1,0 +1,10 @@
+Command   : venv\Scripts\python.exe test_all.py
+CWD       : backend
+Reason    : Check which Gemini models exist on your API key and measure their vision + JSON speed
+Status    : executed
+Exit Code : 124
+Timed Out : true
+Duration  : 90356 ms
+------------------------------------------------------------
+
+[WebBridge] Command timed out after 90s and was terminated.

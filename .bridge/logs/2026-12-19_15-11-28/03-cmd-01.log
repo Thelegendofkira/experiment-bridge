@@ -1,0 +1,10 @@
+Command   : python test_models.py
+CWD       : backend
+Reason    : Test which Gemini and Gemma 4 models work with GEMINI_API_KEY and measure latency
+Status    : executed
+Exit Code : 124
+Timed Out : true
+Duration  : 90396 ms
+------------------------------------------------------------
+
+[WebBridge] Command timed out after 90s and was terminated.

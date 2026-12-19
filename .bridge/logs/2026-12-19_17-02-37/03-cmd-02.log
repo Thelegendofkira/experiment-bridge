@@ -1,0 +1,8 @@
+Command   : npm run lint
+CWD       : frontend
+Reason    : Verify frontend lint passes cleanly
+Status    : skipped
+Exit Code : null
+Timed Out : false
+Duration  : 0 ms
+------------------------------------------------------------

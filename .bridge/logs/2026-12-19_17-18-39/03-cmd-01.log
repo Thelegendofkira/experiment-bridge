@@ -1,0 +1,18 @@
+Command   : python test_stealth.py
+CWD       : backend
+Reason    : Run all 5 Plan 01 + Plan 02 unit and live Patchright tests
+Status    : executed
+Exit Code : 0
+Timed Out : false
+Duration  : 7649 ms
+------------------------------------------------------------
+test_block_detector_matrix (__main__.StealthAndCircuitBreakerTests.test_block_detector_matrix) ... ok
+test_live_patchright_local_server_stealth_and_zero_retry (__main__.StealthAndCircuitBreakerTests.test_live_patchright_local_server_stealth_and_zero_retry) ... ok
+test_pause_controller_and_api_routes (__main__.StealthAndCircuitBreakerTests.test_pause_controller_and_api_routes) ... ok
+test_plan02_stuck_detector_batch_save_and_qwen_backup (__main__.StealthAndCircuitBreakerTests.test_plan02_stuck_detector_batch_save_and_qwen_backup) ... ok
+test_windows_profile_quarantine_and_guards (__main__.StealthAndCircuitBreakerTests.test_windows_profile_quarantine_and_guards) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 6.965s
+
+OK

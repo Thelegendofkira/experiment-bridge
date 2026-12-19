@@ -1,0 +1,13 @@
+{
+  "runId": "2026-12-16_15-24-49",
+  "timestamp": "2026-12-16T09:54:51.576Z",
+  "summary": "Update backend/test_all.py to list every eligible Gemini model on the user's API key, compare against models configured in .env, test each one with a real vision + JSON request, and print ready-to-paste GEMINI_MODEL and GEMINI_MODELS lines sorted fastest-first.",
+  "entries": [
+    {
+      "path": "backend/test_all.py",
+      "action": "update",
+      "existedBefore": true,
+      "backupRelPath": "files/backend/test_all.py"
+    }
+  ]
+}
